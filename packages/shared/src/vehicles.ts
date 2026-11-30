@@ -1,0 +1,204 @@
+import type { Anchor, SurfaceId, VehicleSpec } from './types';
+
+/**
+ * 车系注册表。
+ *
+ * - xpeng-g6：按小鹏 G6 公开尺寸（4753×1920×1650，轴距 2890）参数化生成的车身。
+ *   几何为项目原创，不含厂商商标与 logo；用于演示真实比例下的痛车排版。
+ * - toycar：Khronos glTF Sample Assets 的 ToyCar（CC0），验证「换车模不改代码」。
+ */
+export const VEHICLES: VehicleSpec[] = [
+  {
+    id: 'g6-official',
+    name: '小鹏 G6（官方模型）',
+    subtitle: '官方活动页 GLB · 4 720 车长 · 仅演示',
+    license: '厂商版权资产 · 仅限本地演示，不可商用分发',
+    kind: 'glb',
+    glbUrl: '/vehicles/g6/G6.glb',
+    targetLength: 4.753,
+    rotationY: 0,
+    demoOnly: true,
+    note: '来自小鹏活动页的官方资产，仅用于本地视觉验证；对外发布请替换为授权模型或使用参数化车系。',
+    mount: { upAxis: 'y', frontAxis: 'x', frontSign: -1 },
+    wheels: {
+      glbUrl: '/vehicles/g6/G6_20_wheel.glb',
+      wheelbaseMm: 2890,
+      trackMm: 1619,
+      radiusMm: 376,
+    },
+    bodyMeshes: ['cheshengwaike', '车漆部分'],
+    paintMaterials: ['G_Carpaint.001'],
+    ignoreMeshes: ['RYY', '固定摄像头'],
+    dimensions: { length: 4753, width: 1920, height: 1650, wheelbase: 2890 },
+    surfaces: {
+      hood: {
+        normal: [0, 1, 0],
+        extent: [1.25, 1.15],
+        probe: { origin: [0.5, 1.9, 0.80], dir: [0, -1, 0] },
+      },
+      roof: {
+        normal: [0, 1, 0],
+        extent: [1.05, 1.25],
+        probe: { origin: [0.5, 2.2, 0.42], dir: [0, -1, 0] },
+      },
+      left: {
+        normal: [-1, 0, 0],
+        extent: [2.6, 0.8],
+        probe: { origin: [-1.4, 0.42, 0.5], dir: [1, 0, 0] },
+        mirrorable: true,
+      },
+      right: {
+        normal: [1, 0, 0],
+        extent: [2.6, 0.8],
+        probe: { origin: [2.4, 0.42, 0.5], dir: [-1, 0, 0] },
+        mirrorable: true,
+      },
+      front: {
+        normal: [0, 0, 1],
+        extent: [1.45, 0.42],
+        probe: { origin: [0.5, 0.4, 1.6], dir: [0, 0, -1] },
+      },
+      rear: {
+        normal: [0, 0, -1],
+        extent: [1.35, 0.5],
+        probe: { origin: [0.5, 0.48, -0.7], dir: [0, 0, 1] },
+      },
+    },
+    views: {
+      front: [0, 0.14, 1],
+      side: [1, 0.1, 0],
+      top: [0, 1, 0.0001],
+      rear: [0, 0.14, -1],
+    },
+  },
+  {
+    id: 'xpeng-g6',
+    name: '小鹏 G6',
+    subtitle: '参数化示意车身 · 4 753 / 1 920 / 1 650',
+    license: '原创几何（按公开尺寸参数化）',
+    kind: 'procedural',
+    targetLength: 4.753,
+    rotationY: 0,
+    bodyMeshes: ['g6-body'],
+    ignoreMeshes: ['g6-glass', 'g6-tire', 'g6-rim', 'g6-trim', 'g6-light'],
+    dimensions: { length: 4753, width: 1920, height: 1650, wheelbase: 2890 },
+    surfaces: {
+      hood: {
+        normal: [0, 1, 0],
+        extent: [1.24, 1.05],
+        probe: { origin: [0.5, 2.2, 0.73], dir: [0, -1, 0] },
+      },
+      roof: {
+        normal: [0, 1, 0],
+        extent: [1.10, 1.25],
+        probe: { origin: [0.5, 2.2, 0.42], dir: [0, -1, 0] },
+      },
+      left: {
+        normal: [-1, 0, 0],
+        extent: [2.55, 0.74],
+        probe: { origin: [-1.4, 0.40, 0.5], dir: [1, 0, 0] },
+        mirrorable: true,
+      },
+      right: {
+        normal: [1, 0, 0],
+        extent: [2.55, 0.74],
+        probe: { origin: [2.4, 0.40, 0.5], dir: [-1, 0, 0] },
+        mirrorable: true,
+      },
+      front: {
+        normal: [0, 0, 1],
+        extent: [1.38, 0.40],
+        probe: { origin: [0.5, 0.38, 1.6], dir: [0, 0, -1] },
+      },
+      rear: {
+        normal: [0, 0, -1],
+        extent: [1.32, 0.46],
+        probe: { origin: [0.5, 0.46, -0.7], dir: [0, 0, 1] },
+      },
+    },
+    views: {
+      front: [0, 0.14, 1],
+      side: [1, 0.1, 0],
+      top: [0, 1, 0.0001],
+      rear: [0, 0.14, -1],
+    },
+  },
+  {
+    id: 'toycar',
+    name: 'Toy Car',
+    subtitle: 'CC0 · Khronos glTF Sample Assets',
+    license: 'CC0-1.0',
+    kind: 'glb',
+    glbUrl: '/vehicles/toycar.glb',
+    targetLength: 4.4,
+    rotationY: 0,
+    bodyMeshes: ['ToyCar'],
+    ignoreMeshes: ['Glass', 'Fabric'],
+    surfaces: {
+      hood: {
+        normal: [0, 1, 0],
+        extent: [1.15, 0.95],
+        probe: { origin: [0.5, 1.9, 0.80], dir: [0, -1, 0] },
+      },
+      roof: {
+        normal: [0, 1, 0],
+        extent: [1.05, 1.15],
+        probe: { origin: [0.5, 2.2, 0.44], dir: [0, -1, 0] },
+      },
+      left: {
+        normal: [-1, 0, 0],
+        extent: [2.4, 0.7],
+        probe: { origin: [-1.4, 0.44, 0.5], dir: [1, 0, 0] },
+        mirrorable: true,
+      },
+      right: {
+        normal: [1, 0, 0],
+        extent: [2.4, 0.7],
+        probe: { origin: [2.4, 0.44, 0.5], dir: [-1, 0, 0] },
+        mirrorable: true,
+      },
+      front: {
+        normal: [0, 0, 1],
+        extent: [1.3, 0.38],
+        probe: { origin: [0.5, 0.36, 1.6], dir: [0, 0, -1] },
+      },
+      rear: {
+        normal: [0, 0, -1],
+        extent: [1.3, 0.42],
+        probe: { origin: [0.5, 0.42, -0.7], dir: [0, 0, 1] },
+      },
+    },
+    views: {
+      front: [0, 0.14, 1],
+      side: [1, 0.1, 0],
+      top: [0, 1, 0.0001],
+      rear: [0, 0.14, -1],
+    },
+  },
+];
+
+export const DEFAULT_VEHICLE_ID = 'g6-official';
+
+export function getVehicle(id: string): VehicleSpec {
+  return VEHICLES.find((v) => v.id === id) ?? VEHICLES[0];
+}
+
+export function listVehicleIds(): string[] {
+  return VEHICLES.map((v) => v.id);
+}
+
+export const ALL_SURFACES: SurfaceId[] = ['hood', 'roof', 'left', 'right', 'front', 'rear'];
+
+export function getAllSurfaces(): SurfaceId[] {
+  return [...ALL_SURFACES];
+}
+/** 默认锚点布局：面内四角，A 左上、B 右上、C 左下、D 右下（面内坐标系，0 为面中心） */
+export function defaultAnchorsForSurface(surface: SurfaceId): Anchor[] {
+  const layout: Array<[string, number, number]> = [
+    ['A', -0.46, 0.42],
+    ['B', 0.46, 0.42],
+    ['C', -0.46, -0.42],
+    ['D', 0.46, -0.42],
+  ];
+  return layout.map(([label, u, v]) => ({ id: `anc_${surface}_${label.toLowerCase()}`, surface, label, u, v }));
+}

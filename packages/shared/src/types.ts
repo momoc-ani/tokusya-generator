@@ -1,0 +1,331 @@
+import { z } from 'zod';
+
+/* ------------------------------------------------------------------ *
+ * 车身表面：贴花只能落在这些语义面上，AI 与手工编辑共用同一套枚举
+ * ------------------------------------------------------------------ */
+
+export const SURFACE_IDS = ['hood', 'roof', 'left', 'right', 'front', 'rear'] as const;
+export const surfaceIdSchema = z.enum(SURFACE_IDS);
+export type SurfaceId = z.infer<typeof surfaceIdSchema>;
+
+export const SURFACE_LABELS: Record<SurfaceId, string> = {
+  hood: '引擎盖',
+  roof: '车顶',
+  left: '左侧身',
+  right: '右侧身',
+  front: '前脸',
+  rear: '车尾',
+};
+
+/** 一个可贴花的语义面。probe 用归一化包围盒坐标（x 左→右，y 下→上，z 后→前）描述射线，用于在任意车模上定位命中点。 */
+export interface SurfaceSpec {
+  normal: [number, number, number];
+  /** 满幅贴花的世界尺寸（米），width × height */
+  extent: [number, number];
+  probe: {
+    origin: [number, number, number];
+    dir: [number, number, number];
+  };
+  /** 该面上的贴花是否允许被镜像（左右对称面） */
+  mirrorable?: boolean;
+}
+
+export interface VehicleSpec {
+  id: string;
+  name: string;
+  subtitle: string;
+  license: string;
+  /** glb：外部模型；procedural：代码生成车身（按公开尺寸参数化，几何原创） */
+  kind: 'glb' | 'procedural';
+  glbUrl?: string;
+  /** 归一化目标车长（米），加载后按包围盒等比缩放到该长度 */
+  targetLength: number;
+  /** 模型自身朝向修正（度）。统一为车头朝 +Z */
+  rotationY: number;
+  /** 车身网格名，贴花只投影到这些网格上 */
+  bodyMeshes: string[];
+  /** 玻璃/轮胎等网格名，换漆时跳过 */
+  ignoreMeshes?: string[];
+  /** 展示用尺寸（毫米），仅作信息呈现 */
+  dimensions?: { length: number; width: number; height: number; wheelbase: number };
+  /** 模型朝向：upAxis 为建模时的上轴，frontSign 表示车头落在该轴的正/负方向 */
+  mount?: { upAxis: 'y' | 'z'; frontAxis: 'x' | 'z'; frontSign: 1 | -1 };
+  /** 独立轮毂模型：按轴距/轮距实例化四个 */
+  wheels?: { glbUrl: string; wheelbaseMm: number; trackMm: number; radiusMm: number };
+  /** 需要参与换漆的材质名 */
+  paintMaterials?: string[];
+  /** 厂商版权资产：仅本地演示，不可商用分发 */
+  demoOnly?: boolean;
+  note?: string;
+  surfaces: Record<SurfaceId, SurfaceSpec>;
+  /** 三视图取景参数：相机方向单位向量 */
+  views: {
+    front: [number, number, number];
+    side: [number, number, number];
+    top: [number, number, number];
+    rear: [number, number, number];
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * 设计稿 DSL —— AI 只改这里的语义参数，几何换算在前端完成
+ * ------------------------------------------------------------------ */
+
+export const paintSchema = z.object({
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  metalness: z.number().min(0).max(1),
+  roughness: z.number().min(0).max(1),
+  clearcoat: z.number().min(0).max(1),
+  clearcoatRoughness: z.number().min(0).max(1),
+});
+export type Paint = z.infer<typeof paintSchema>;
+
+export const DEFAULT_PAINT: Paint = {
+  color: '#e6e8ef',
+  metalness: 0.55,
+  roughness: 0.26,
+  clearcoat: 1,
+  clearcoatRoughness: 0.05,
+};
+
+export const decalSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  url: z.string(),
+  surface: surfaceIdSchema,
+  /** 面内锚点，-0.5 左边/下边，0 居中，0.5 右边/上边 */
+  u: z.number().min(-0.6).max(0.6).default(0),
+  v: z.number().min(-0.6).max(0.6).default(0),
+  /** 相对该面满幅的比例 */
+  width: z.number().min(0.02).max(1.4).default(0.45),
+  height: z.number().min(0.02).max(1.4).default(0.45),
+  rotation: z.number().min(-180).max(180).default(0),
+  opacity: z.number().min(0).max(1).default(1),
+  blend: z.enum(['normal', 'multiply', 'add']).default('normal'),
+  flipX: z.boolean().default(false),
+  visible: z.boolean().default(true),
+  /** 生成来源，便于溯源 */
+  mediaId: z.string().optional(),
+  prompt: z.string().optional(),
+});
+export type Decal = z.infer<typeof decalSchema>;
+
+export const cameraSchema = z.object({
+  yaw: z.number().default(32),
+  pitch: z.number().default(12),
+  distance: z.number().min(2).max(20).default(8.2),
+});
+export type CameraState = z.infer<typeof cameraSchema>;
+
+/* ------------------------------ 定位锚点 & 打印 ----------------------------- */
+
+/** 锚点用面内归一化坐标描述：u/v ∈ [-0.5, 0.5]，0 为面中心，与贴花同一坐标系 */
+export const anchorSchema = z.object({
+  id: z.string(),
+  surface: surfaceIdSchema,
+  label: z.string(),
+  u: z.number().min(-0.6).max(0.6),
+  v: z.number().min(-0.6).max(0.6),
+});
+export type Anchor = z.infer<typeof anchorSchema>;
+
+export const printSettingsSchema = z.object({
+  paper: z.enum(['A3', 'A4']).default('A3'),
+  orientation: z.enum(['landscape', 'portrait']).default('landscape'),
+  /** 锚点距纸面画幅边缘的最小留白（毫米） */
+  anchorMarginMm: z.number().min(6).max(60).default(14),
+  /** 校验标尺长度（毫米） */
+  calibrationMm: z.number().min(50).max(300).default(100),
+  /** 打印比例补偿系数：实测偏小则 > 1 */
+  scaleFactor: z.number().min(0.5).max(2).default(1),
+  /** 最近一次校验的实测/理论锚点间距（纸面毫米） */
+  measuredMm: z.number().optional(),
+  expectedMm: z.number().optional(),
+  verifiedAt: z.string().optional(),
+  lastCode: z.string().optional(),
+});
+export type PrintSettings = z.infer<typeof printSettingsSchema>;
+
+export interface PrintSheet {
+  surface: SurfaceId;
+  surfaceLabel: string;
+  /** 车身真实尺寸（毫米） */
+  realWidthMm: number;
+  realHeightMm: number;
+  /** 输出比例，1:4 即 0.25 */
+  scale: number;
+  /** 纸面锚点间距（毫米），作为打印校验基准 */
+  anchorSpacingMm: number;
+  anchorLabels: [string, string];
+  decalCount: number;
+  paper: string;
+  url: string;
+  code: string;
+}
+
+export interface PrintManifest {
+  code: string;
+  designId: string;
+  designName: string;
+  vehicleName: string;
+  paper: string;
+  scaleFactor: number;
+  sheets: PrintSheet[];
+  warnings: string[];
+}
+
+export const designInputSchema = z.object({
+  name: z.string().min(1).max(60),
+  vehicleId: z.string(),
+  paint: paintSchema,
+  decals: z.array(decalSchema),
+  camera: cameraSchema,
+  anchors: z.array(anchorSchema).default([]),
+  print: printSettingsSchema.default({}),
+});
+
+export const designSchema = designInputSchema.extend({
+  id: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type DesignDoc = z.infer<typeof designSchema>;
+
+export function createDesign(input: z.infer<typeof designInputSchema> & { id: string }): DesignDoc {
+  const now = new Date().toISOString();
+  return { ...input, createdAt: now, updatedAt: now };
+}
+
+export interface DesignVersion {
+  id: string;
+  designId: string;
+  label: string;
+  source: 'manual' | 'ai' | 'restore';
+  doc: DesignDoc;
+  createdAt: string;
+}
+
+/* ------------------------------------------------------------------ *
+ * 素材 & 供应商（媒体模型）
+ * ------------------------------------------------------------------ */
+
+export const mediaAssetSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  url: z.string(),
+  width: z.number().default(0),
+  height: z.number().default(0),
+  tags: z.array(z.string()).default([]),
+  source: z.enum(['builtin', 'upload', 'comfyui', 'url', 'ai']).default('upload'),
+  providerId: z.string().optional(),
+  modelId: z.string().optional(),
+  prompt: z.string().optional(),
+  createdAt: z.string(),
+});
+export type MediaAsset = z.infer<typeof mediaAssetSchema>;
+
+export const mediaKindSchema = z.enum(['image.generate', 'image.edit', 'video.generate', 'asset']);
+export type MediaKind = z.infer<typeof mediaKindSchema>;
+
+export const MEDIA_KIND_LABELS: Record<MediaKind, string> = {
+  'image.generate': '图片生成',
+  'image.edit': '图片编辑',
+  'video.generate': '视频生成',
+  asset: '素材',
+};
+
+/** 供应商运行时：决定调用哪个适配器 */
+export const providerRuntimeSchema = z.enum(['comfyui', 'openai-images', 'upload', 'url-import']);
+export type ProviderRuntime = z.infer<typeof providerRuntimeSchema>;
+
+export const providerModelSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: mediaKindSchema,
+  note: z.string().optional(),
+});
+export type ProviderModel = z.infer<typeof providerModelSchema>;
+
+export const providerConfigSchema = z.object({
+  baseUrl: z.string().optional(),
+  model: z.string().optional(),
+  /** ComfyUI API 工作流文件名，存于 apps/api/data/workflows */
+  workflow: z.string().optional(),
+  /** 正向提示词所在节点 id */
+  promptNode: z.string().optional(),
+  negativeNode: z.string().optional(),
+  seedNode: z.string().optional(),
+  /** 输出图片所在节点 id（SaveImage） */
+  outputNode: z.string().optional(),
+  timeoutSec: z.number().optional(),
+  apiKeyEnv: z.string().optional(),
+});
+export type ProviderConfig = z.infer<typeof providerConfigSchema>;
+
+export const providerSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** 卡片副标题，对应本地供应商脚本名 */
+  subtitle: z.string(),
+  kindLabel: z.string(),
+  version: z.string(),
+  runtime: providerRuntimeSchema,
+  enabled: z.boolean().default(true),
+  models: z.array(providerModelSchema),
+  config: providerConfigSchema.default({}),
+  builtin: z.boolean().default(false),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Provider = z.infer<typeof providerSchema>;
+
+export const providerInputSchema = providerSchema
+  .omit({ id: true, createdAt: true, updatedAt: true, builtin: true })
+  .partial({ models: true, config: true, enabled: true });
+export type ProviderInput = z.infer<typeof providerInputSchema>;
+
+/* ------------------------------------------------------------------ *
+ * AI 引擎配置（OpenAI 兼容协议）
+ * ------------------------------------------------------------------ */
+
+export interface AiEngineConfig {
+  baseUrl: string;
+  model: string;
+  temperature: number;
+  maxSteps: number;
+  /** 密钥只在服务端保存，读取时返回布尔 */
+  hasApiKey: boolean;
+}
+
+export const aiEnginePatchSchema = z.object({
+  baseUrl: z.string().optional(),
+  model: z.string().optional(),
+  apiKey: z.string().optional(),
+  temperature: z.number().min(0).max(1.5).optional(),
+  maxSteps: z.number().min(1).max(12).optional(),
+});
+
+/* ------------------------------------------------------------------ *
+ * 对话流事件（api → web，SSE）
+ * ------------------------------------------------------------------ */
+
+export interface DesignChangeSummary {
+  added: string[];
+  updated: string[];
+  removed: string[];
+  paintChanged: boolean;
+  cameraChanged: boolean;
+  vehicleChanged: boolean;
+}
+
+export type ChatEvent =
+  | { type: 'status'; text: string }
+  | { type: 'tool_call'; callId: string; name: string; title: string; args: Record<string, unknown> }
+  | { type: 'tool_result'; callId: string; name: string; ok: boolean; summary: string }
+  | { type: 'design'; design: DesignDoc; summary: DesignChangeSummary }
+  | { type: 'version'; versionId: string }
+  | { type: 'text'; delta: string }
+  | { type: 'done'; engine: 'llm' | 'rules'; model?: string }
+  | { type: 'error'; message: string };
+
+export * from './vehicles';
