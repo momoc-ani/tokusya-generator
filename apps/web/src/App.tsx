@@ -178,7 +178,7 @@ export default function App() {
           打印校验
         </button>
         <button className="ghost-btn" onClick={() => setModal('history')}>
-          版本 {versions.length}
+          第 {Math.max(1, versions.length)} 版
         </button>
         <button className="ghost-btn" onClick={() => exportCapture('main')}>
           导出视角
@@ -282,15 +282,18 @@ export default function App() {
             </div>
             <div className="modal-body">
               {versions.length === 0 && <div className="empty">还没有版本</div>}
-              {[...versions].reverse().map((version) => (
+              {[...versions].reverse().map((version, index) => (
                 <div key={version.id} className="layer" style={{ padding: '10px 12px' }}>
+                  <span className="version-seq">第 {version.seq ?? versions.length - index} 版</span>
                   <div className="layer-body">
                     <b>{version.label}</b>
                     <span>
-                      {new Date(version.createdAt).toLocaleString('zh-CN')} · {version.source} ·{' '}
+                      {new Date(version.createdAt).toLocaleString('zh-CN')} ·{' '}
+                      {version.source === 'ai' ? '对话改稿' : version.source === 'restore' ? '版本恢复' : '手动存档'} ·{' '}
                       {version.doc.decals.length} 张贴花
                     </span>
                   </div>
+                  {index === 0 && <span className="pill ok">当前</span>}
                   <button
                     className="ghost-btn"
                     onClick={async () => {

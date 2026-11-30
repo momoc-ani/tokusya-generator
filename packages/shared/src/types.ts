@@ -199,6 +199,8 @@ export function createDesign(input: z.infer<typeof designInputSchema> & { id: st
 export interface DesignVersion {
   id: string;
   designId: string;
+  /** 第几版，从 1 开始 */
+  seq?: number;
   label: string;
   source: 'manual' | 'ai' | 'restore';
   doc: DesignDoc;
@@ -326,6 +328,23 @@ export interface DesignChangeSummary {
   vehicleChanged: boolean;
 }
 
+export interface ChatMetrics {
+  engine: 'llm' | 'rules';
+  /** 首个字到达耗时（毫秒） */
+  firstTokenMs?: number;
+  elapsedMs: number;
+  chars: number;
+  /** 服务端 usage 提供的 completion_tokens；缺省为估算值 */
+  tokens?: number;
+  tokensPerSec?: number;
+  /** token 数来源：provider=服务端统计，estimated=按字符估算 */
+  tokenSource?: 'provider' | 'estimated';
+  steps?: number;
+  toolCalls?: number;
+  /** 本轮改动落成的版本号 */
+  versionSeq?: number;
+}
+
 export type ChatEvent =
   | { type: 'status'; text: string }
   | { type: 'tool_call'; callId: string; name: string; title: string; args: Record<string, unknown> }
@@ -333,6 +352,7 @@ export type ChatEvent =
   | { type: 'design'; design: DesignDoc; summary: DesignChangeSummary }
   | { type: 'version'; versionId: string }
   | { type: 'text'; delta: string }
+  | { type: 'metrics'; metrics: ChatMetrics }
   | { type: 'done'; engine: 'llm' | 'rules'; model?: string }
   | { type: 'error'; message: string };
 

@@ -103,14 +103,27 @@ export function deleteDesign(id: string) {
 /* ---------------------------------- 版本 ---------------------------------- */
 
 export function listVersions(designId: string): DesignVersion[] {
-  return readJson<DesignVersion[]>(path.join(VERSION_DIR, `${designId}.json`), []);
+  const file = path.join(VERSION_DIR, `${designId}.json`);
+  const versions = readJson<DesignVersion[]>(file, []);
+  // 老数据没有 seq，按时间顺序补齐，保证「第 N 版」连续
+  let changed = false;
+  versions.forEach((version, index) => {
+    if (!version.seq) {
+      version.seq = index + 1;
+      changed = true;
+    }
+  });
+  if (changed) writeJson(file, versions);
+  return versions;
 }
 
 export function addVersion(designId: string, label: string, source: DesignVersion['source'], doc: DesignDoc) {
   const versions = listVersions(designId);
+  const seq = versions.reduce((max, item) => Math.max(max, item.seq ?? 0), 0) + 1;
   const version: DesignVersion = {
     id: newId('ver_'),
     designId,
+    seq,
     label,
     source,
     doc,
@@ -122,11 +135,13 @@ export function addVersion(designId: string, label: string, source: DesignVersio
 }
 
 export function restoreVersion(designId: string, versionId: string): DesignDoc | undefined {
-  const version = listVersions(designId).find((v) => v.id === versionId);
+  const versions = listVersions(designId);
+  const version = versions.find((v) => v.id === versionId);
   if (!version) return undefined;
+  const seq = version.seq ?? versions.indexOf(version) + 1;
   const doc: DesignDoc = { ...version.doc, id: designId, updatedAt: new Date().toISOString() };
   persistDesign(doc);
-  addVersion(designId, `恢复：${version.label}`, 'restore', doc);
+  addVersion(designId, `恢复自第 ${seq} 版`, 'restore', doc);
   return doc;
 }
 

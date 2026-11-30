@@ -144,6 +144,7 @@ export const api = {
 
 export interface ChatHandlers {
   onEvent: (event: ChatEvent) => void;
+  signal?: AbortSignal;
 }
 
 export async function chatStream(
@@ -154,6 +155,7 @@ export async function chatStream(
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    signal: handlers.signal,
   });
   if (!res.ok || !res.body) throw new Error(`对话服务不可用：${res.status}`);
 
@@ -161,7 +163,10 @@ export async function chatStream(
   const decoder = new TextDecoder();
   let buffer = '';
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch((err: Error) => {
+      if (err.name === 'AbortError') return { done: true, value: undefined } as ReadableStreamReadResult<Uint8Array>;
+      throw err;
+    });
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     let index = buffer.indexOf('\n\n');

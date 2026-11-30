@@ -92,7 +92,10 @@ packages/
 
 - 模型只能通过工具改设计稿：`add_decal / update_decal / remove_decal / set_paint / set_camera / set_vehicle / search_media / generate_image / get_design`
 - 一轮对话可连续多次工具调用，前端通过 SSE 实时看到「工具卡片 + 设计稿快照」
-- 每次改稿自动存档版本，可在「版本」里回滚
+- **真流式**：请求带 `stream: true` + `stream_options.include_usage`，逐 token 解析 `delta.content` 推送；
+  工具调用增量按 `index` 聚合，`usage.completion_tokens` 用于真实 token 统计；端点不支持流式时自动退回一次性响应
+- 每轮结束推送 `metrics`：首字耗时、总耗时、字符数、token 数（provider / estimated）、tok/s、工具次数、落成的版本号
+- 每次改稿自动存档版本，**版本号从 1 连续递增**（`第 N 版`），可在「版本」里回滚；恢复本身也会生成新版本
 - 没有 API Key 时，`apps/api/src/ai/rules.ts` 用同一套 `DesignEditor` 执行本地指令（漆色、贴花、方位、旋转、透明度、视角、对称、删除…）
 
 ### 3.4 供应商（媒体模型）：TS 契约驱动
