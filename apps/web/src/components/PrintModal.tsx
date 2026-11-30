@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react';
-import { SURFACE_LABELS, type DesignDoc, type PrintManifest, type PrintSheet, type SurfaceId } from '@tokusya/shared';
+import {
+  SURFACE_LABELS,
+  getVehicle,
+  type DesignDoc,
+  type PrintManifest,
+  type PrintSheet,
+  type SurfaceId,
+} from '@tokusya/shared';
 import { api } from '../api';
 import type { CarStudio } from '../studio/CarStudio';
 
@@ -197,6 +204,96 @@ export function PrintModal({ design, studio, onDesign, onClose, onError }: Props
         </div>
 
         <div className="modal-body">
+          <div className="notice">
+            打印尺寸以「实车实测」为准：手动量出每个面的宽高填进来，比例就按实测走；车模推算值只作初值。
+          </div>
+
+          <div className="calib">
+            <div className="calib-head">
+              <b>现实尺寸校核</b>
+              <span>
+                出血
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={design.print.bleedMm}
+                  onChange={(e) =>
+                    onDesign({ ...design, print: { ...design.print, bleedMm: Number(e.target.value) } })
+                  }
+                />
+                mm　材料拉伸
+                <input
+                  type="number"
+                  min={-10}
+                  max={10}
+                  step={0.5}
+                  value={design.print.materialStretchPct}
+                  onChange={(e) =>
+                    onDesign({ ...design, print: { ...design.print, materialStretchPct: Number(e.target.value) } })
+                  }
+                />
+                %
+                <span className="calib-hint">拉伸为正时按 1/(1+s) 缩图</span>
+              </span>
+            </div>
+
+            <div className="calib-table">
+              <div className="calib-row calib-title">
+                <span>面</span>
+                <span>车模推算</span>
+                <span>实车实测（宽 × 高 mm）</span>
+                <span>差值</span>
+              </div>
+              {(['hood', 'roof', 'left', 'right', 'front', 'rear'] as SurfaceId[]).map((surface) => {
+                const spec = getVehicle(design.vehicleId).surfaces[surface];
+                const modelW = Math.round(spec.extent[0] * 1000);
+                const modelH = Math.round(spec.extent[1] * 1000);
+                const measured = design.surfaceSizes?.[surface];
+                const diffW = measured ? (((measured.widthMm - modelW) / modelW) * 100).toFixed(1) : '';
+                const diffH = measured ? (((measured.heightMm - modelH) / modelH) * 100).toFixed(1) : '';
+                return (
+                  <div key={surface} className="calib-row">
+                    <span>{SURFACE_LABELS[surface]}</span>
+                    <span className="calib-model">
+                      {modelW} × {modelH}
+                    </span>
+                    <span className="calib-inputs">
+                      <input
+                        type="number"
+                        placeholder={String(modelW)}
+                        value={measured?.widthMm ?? ''}
+                        onChange={(e) => {
+                          const widthMm = Number(e.target.value);
+                          const next = { ...(design.surfaceSizes ?? {}) };
+                          if (!widthMm) delete next[surface];
+                          else next[surface] = { widthMm, heightMm: measured?.heightMm ?? modelH };
+                          onDesign({ ...design, surfaceSizes: next });
+                        }}
+                      />
+                      ×
+                      <input
+                        type="number"
+                        placeholder={String(modelH)}
+                        value={measured?.heightMm ?? ''}
+                        onChange={(e) => {
+                          const heightMm = Number(e.target.value);
+                          const next = { ...(design.surfaceSizes ?? {}) };
+                          if (!heightMm) delete next[surface];
+                          else next[surface] = { widthMm: measured?.widthMm ?? modelW, heightMm };
+                          onDesign({ ...design, surfaceSizes: next });
+                        }}
+                      />
+                    </span>
+                    <span className={measured ? 'calib-diff' : 'calib-diff muted'}>
+                      {measured ? `${diffW}% / ${diffH}%` : '未实测'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="notice">
             每张贴花都带 A/B/C/D 四个定位锚点与 100mm 校验标尺。打印店按 100% 出图后，量取 A–B 锚点间距回填，
             系统按实测值补偿输出比例；贴装时把锚点对准车身基准，图案位置即与 3D 预览一致。

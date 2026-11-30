@@ -82,6 +82,26 @@ export function paperSize(design: DesignDoc) {
   return PAPER_MM[key] ?? PAPER_MM['A3-landscape'];
 }
 
+/** 打印用面尺寸：实测优先，其次车模推算；材料拉伸按 1/(1+s) 补偿 */
+export function surfaceSize(
+  design: DesignDoc,
+  vehicle: VehicleSpec,
+  surface: SurfaceId,
+): { widthMm: number; heightMm: number; measured: boolean; stretchPct: number } {
+  const spec = vehicle.surfaces[surface];
+  const override = design.surfaceSizes?.[surface];
+  const stretchPct = design.print.materialStretchPct ?? 0;
+  const factor = 1 / (1 + stretchPct / 100);
+  const baseW = override?.widthMm ?? spec.extent[0] * 1000;
+  const baseH = override?.heightMm ?? spec.extent[1] * 1000;
+  return {
+    widthMm: baseW * factor,
+    heightMm: baseH * factor,
+    measured: !!override,
+    stretchPct,
+  };
+}
+
 export function computeSheetFrame(
   design: DesignDoc,
   vehicle: VehicleSpec,
@@ -90,9 +110,9 @@ export function computeSheetFrame(
   const paper = paperSize(design);
   const usableW = paper.w - MARGIN * 2;
   const usableH = paper.h - MARGIN * 2 - HEADER - FOOTER;
-  const spec = vehicle.surfaces[surface];
-  const realWmm = spec.extent[0] * 1000;
-  const realHmm = spec.extent[1] * 1000;
+  const size = surfaceSize(design, vehicle, surface);
+  const realWmm = size.widthMm;
+  const realHmm = size.heightMm;
   const raw = Math.min(1, usableW / realWmm, usableH / realHmm) * design.print.scaleFactor;
   const scale = Math.max(0.02, Math.min(1, raw));
   const anchorSpacingMm = 0.92 * realWmm * scale;
@@ -415,11 +435,25 @@ async function renderTileSvg(
   vehicle: VehicleSpec,
   surface: SurfaceId,
   tile: { row: number; col: number; x0: number; y0: number; width: number; height: number },
-  meta: { code: string; cols: number; rows: number; realW: number; realH: number; paperW: number; paperH: number },
+  meta: {
+    code: string;
+    cols: number;
+    rows: number;
+    realW: number;
+    realH: number;
+    paperW: number;
+    paperH: number;
+    measured: boolean;
+    stretchPct: number;
+    bleed: number;
+    contentW: number;
+    contentH: number;
+  },
 ): Promise<string> {
-  const spec = vehicle.surfaces[surface];
-  const realW = spec.extent[0] * 1000;
-  const realH = spec.extent[1] * 1000;
+  const contentW = meta.contentW;
+  const contentH = meta.contentH;
+  const realW = contentW + meta.bleed * 2;
+  const realH = contentH + meta.bleed * 2;
   const decals = design.decals.filter((d) => d.surface === surface && d.visible);
   const anchors = design.anchors.filter((a) => a.surface === surface);
 
@@ -430,10 +464,10 @@ async function renderTileSvg(
   const decalMarkup: string[] = [];
   for (const decal of decals) {
     const data = await embedImage(decal.url);
-    const w = decal.width * realW;
-    const h = decal.height * realH;
-    const cx = realW / 2 + decal.u * realW;
-    const cy = realH / 2 - decal.v * realH;
+    const w = decal.width * contentW;
+    const h = decal.height * contentH;
+    const cx = contentW / 2 + decal.u * contentW;
+    const cy = contentH / 2 - decal.v * contentH;
     if (!data) continue;
     decalMarkup.push(
       `<g transform="rotate(${(-decal.rotation).toFixed(2)} ${cx.toFixed(2)} ${cy.toFixed(2)})" opacity="${decal.opacity}">
@@ -445,8 +479,8 @@ async function renderTileSvg(
 
   const anchorMarkup = anchors
     .map((a) => {
-      const x = realW / 2 + a.u * realW;
-      const y = realH / 2 - a.v * realH;
+      const x = contentW / 2 + a.u * contentW;
+      const y = contentH / 2 - a.v * contentH;
       return `<g transform="translate(0 0)">
         ${markerCross(x, y, 9, '#0b64d0')}
         <text x="${(x + 11).toFixed(2)}" y="${(y - 8).toFixed(2)}" font-size="7" font-weight="700" fill="#0b64d0">${esc(a.label)}</text>
@@ -505,7 +539,7 @@ async function renderTileSvg(
         按 100% 实际大小打印，禁止缩放
       </text>
       <text x="${TILE_MARGIN}" y="${TILE_HEADER + 4}" font-size="3.6" fill="#4a5058">
-        面尺寸 ${realW.toFixed(0)} × ${realH.toFixed(0)} mm　底材 ${design.paint.color}${design.wrap?.enabled ? '（整版包覆未拼入，见提示）' : ''}　本页范围 X ${tile.x0.toFixed(0)}–${(tile.x0 + tile.width).toFixed(0)} / Y ${tile.y0.toFixed(0)}–${(tile.y0 + tile.height).toFixed(0)}　校验码 ${code}
+        面尺寸 ${(realW - meta.bleed * 2).toFixed(0)} × ${(realH - meta.bleed * 2).toFixed(0)} mm（${meta.measured ? '实测' : '车模推算'}）　出血 ${meta.bleed}mm　拉伸补偿 ${meta.stretchPct}%　底材 ${design.paint.color}${design.wrap?.enabled ? '（整版包覆未拼入，见提示）' : ''}　本页范围 X ${tile.x0.toFixed(0)}–${(tile.x0 + tile.width).toFixed(0)} / Y ${tile.y0.toFixed(0)}–${(tile.y0 + tile.height).toFixed(0)}　校验码 ${code}
       </text>
 
       <g clip-path="url(#${clipId})">
@@ -547,9 +581,10 @@ export async function exportTiledSheets(
   const targets: SurfaceId[] = surfaces.length ? surfaces : ['hood'];
 
   for (const surface of targets) {
-    const spec = vehicle.surfaces[surface];
-    const realW = spec.extent[0] * 1000;
-    const realH = spec.extent[1] * 1000;
+    const size = surfaceSize(design, vehicle, surface);
+    const bleed = design.print.bleedMm ?? 0;
+    const realW = size.widthMm + bleed * 2;
+    const realH = size.heightMm + bleed * 2;
     const cols = Math.max(1, Math.ceil((realW - TILE_OVERLAP) / (frame.tileW - TILE_OVERLAP)));
     const rows = Math.max(1, Math.ceil((realH - TILE_OVERLAP) / (frame.tileH - TILE_OVERLAP)));
 
@@ -573,7 +608,20 @@ export async function exportTiledSheets(
           vehicle,
           surface,
           { row, col, x0, y0, width, height },
-          { code, cols, rows, realW, realH, paperW: frame.paperW, paperH: frame.paperH },
+          {
+            code,
+            cols,
+            rows,
+            realW,
+            realH,
+            paperW: frame.paperW,
+            paperH: frame.paperH,
+            measured: size.measured,
+            stretchPct: size.stretchPct,
+            bleed,
+            contentW: size.widthMm,
+            contentH: size.heightMm,
+          },
         );
         const fileName = `${code}-${surface}-r${row + 1}c${col + 1}.svg`;
         fs.writeFileSync(path.join(PRINT_DIR, fileName), svg, 'utf8');
@@ -593,8 +641,8 @@ export async function exportTiledSheets(
     result.push({
       surface,
       surfaceLabel: SURFACE_LABELS[surface],
-      realWidthMm: Math.round(realW),
-      realHeightMm: Math.round(realH),
+      realWidthMm: Math.round(size.widthMm),
+      realHeightMm: Math.round(size.heightMm),
       cols,
       rows,
       tileWidthMm: Math.round(frame.tileW),

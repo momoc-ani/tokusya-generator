@@ -148,6 +148,10 @@ export const printSettingsSchema = z.object({
   expectedMm: z.number().optional(),
   verifiedAt: z.string().optional(),
   lastCode: z.string().optional(),
+  /** 出血：图案外扩，包边/裁切用（毫米） */
+  bleedMm: z.number().min(0).max(60).default(10),
+  /** 材料拉伸补偿（%）：车膜受热拉伸后变大，出图需按 1/(1+s) 缩 */
+  materialStretchPct: z.number().min(-10).max(10).default(0),
 });
 export type PrintSettings = z.infer<typeof printSettingsSchema>;
 
@@ -202,6 +206,10 @@ export const designInputSchema = z.object({
   anchors: z.array(anchorSchema).default([]),
   print: printSettingsSchema.default({}),
   wrap: wrapSchema.default({}),
+  /** 实车实测面板尺寸（毫米）：覆盖车模推算值，决定打印比例 */
+  surfaceSizes: z
+    .record(z.object({ widthMm: z.number().min(50).max(8000), heightMm: z.number().min(50).max(8000) }))
+    .default({}),
 });
 
 export const designSchema = designInputSchema.extend({

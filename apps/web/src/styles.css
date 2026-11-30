@@ -1509,3 +1509,248 @@ select.vehicle {
   border-color: rgba(55, 230, 255, 0.45);
   color: var(--cyan);
 }
+
+/* ---------------------------- 2D 三视图画布 ---------------------------- */
+
+.flat-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px 0;
+}
+
+.flat-tabs button {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flat-tabs button.active {
+  border-color: rgba(55, 230, 255, 0.45);
+  color: var(--cyan);
+  background: #121a22;
+}
+
+.flat-count {
+  font-size: 10px;
+  background: #1d2532;
+  color: #9fb2c8;
+  border-radius: 999px;
+  padding: 0 5px;
+}
+
+.flat-size {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.flat-wrap {
+  background: #0b0e13;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px;
+}
+
+.flat-canvas {
+  position: relative;
+  width: 100%;
+  max-height: 62vh;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+  user-select: none;
+  touch-action: none;
+}
+
+.flat-wrap-pattern {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.flat-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(to right, rgba(20, 22, 28, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 22, 28, 0.16) 1px, transparent 1px);
+  background-size: 40px 40px, 40px 40px;
+}
+
+.flat-decal {
+  position: absolute;
+  cursor: grab;
+  border: 1px dashed transparent;
+}
+
+.flat-decal.active {
+  border-color: rgba(55, 230, 255, 0.9);
+}
+
+.flat-decal img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  display: block;
+}
+
+.flat-handle {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--cyan);
+  border: 1px solid #082028;
+  cursor: nwse-resize;
+}
+
+.flat-size-tag {
+  position: absolute;
+  left: 0;
+  top: -20px;
+  font-family: var(--mono);
+  font-size: 10px;
+  background: rgba(8, 16, 22, 0.85);
+  color: var(--cyan);
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.flat-anchor {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.flat-anchor::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  background: none;
+  border: 1px solid #0b64d0;
+  border-radius: 50%;
+  position: absolute;
+  top: 6px;
+}
+
+.flat-anchor span {
+  font-size: 9px;
+  font-weight: 700;
+  color: #0b64d0;
+  padding-left: 16px;
+  align-self: flex-start;
+}
+
+.flat-anchor small {
+  font-size: 8px;
+  color: #4a5058;
+  padding-left: 16px;
+  align-self: flex-start;
+  white-space: nowrap;
+}
+
+.flat-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--text-3);
+  text-align: center;
+}
+
+/* ---------------------------- 打印尺寸校核 ---------------------------- */
+
+.calib {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: #11151d;
+}
+
+.calib-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-3);
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.calib-head b {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.calib-head input {
+  width: 58px;
+  padding: 3px 6px;
+  margin: 0 4px;
+}
+
+.calib-hint {
+  color: var(--text-3);
+  opacity: 0.75;
+  margin-left: 8px;
+}
+
+.calib-table {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.calib-row {
+  display: grid;
+  grid-template-columns: 90px 130px 1fr 110px;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.calib-title {
+  font-size: 10px;
+  color: var(--text-3);
+  letter-spacing: 0.4px;
+}
+
+.calib-model {
+  font-family: var(--mono);
+  color: var(--text-3);
+}
+
+.calib-inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.calib-inputs input {
+  width: 82px;
+  padding: 4px 7px;
+}
+
+.calib-diff {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--amber);
+}
+
+.calib-diff.muted {
+  color: var(--text-3);
+}

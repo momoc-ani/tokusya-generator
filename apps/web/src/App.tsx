@@ -19,6 +19,7 @@ import { MediaModal } from './components/MediaModal';
 import { PrintModal } from './components/PrintModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ConversationsModal } from './components/ConversationsModal';
+import { FlatCanvas } from './components/FlatCanvas';
 import type { CarStudio } from './studio/CarStudio';
 
 const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
@@ -34,7 +35,9 @@ export default function App() {
   const [versions, setVersions] = useState<DesignVersion[]>([]);
   const [studio, setStudio] = useState<CarStudio | null>(null);
   const [selectedDecal, setSelectedDecal] = useState<string | null>(null);
-  const [modal, setModal] = useState<'media' | 'print' | 'settings' | 'history' | 'conversations' | null>(null);
+  const [modal, setModal] = useState<
+    'media' | 'print' | 'settings' | 'history' | 'conversations' | 'flat' | null
+  >(null);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [showAnchors, setShowAnchors] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
@@ -247,6 +250,9 @@ export default function App() {
         />
         <span className="pill">{vehicle.name}</span>
         <div className="spacer" />
+        <button className="ghost-btn" onClick={() => setModal('flat')}>
+          2D 画布
+        </button>
         <button className="ghost-btn" onClick={() => setModal('media')}>
           素材中心
         </button>
@@ -316,6 +322,17 @@ export default function App() {
           onCreate={createConversation}
           onDelete={removeConversation}
           onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'flat' && (
+        <FlatCanvas
+          design={design}
+          selectedDecal={selectedDecal}
+          onSelect={setSelectedDecal}
+          onPatch={patch}
+          onClose={() => setModal(null)}
+          onError={(message) => notify(message, true)}
         />
       )}
 
