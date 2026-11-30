@@ -1,0 +1,781 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { Anchor, Decal, DesignDoc, Paint, SurfaceId, VehicleSpec } from '@tokusya/shared';
+import { SURFACE_LABELS } from '@tokusya/shared';
+
+export type ViewName = 'persp' | 'front' | 'side' | 'rear' | 'top';
+
+const VIEW_PRESET: Record<ViewName, { yaw: number; pitch: number; distance: number }> = {
+  persp: { yaw: 32, pitch: 12, distance: 8.6 },
+  front: { yaw: 0, pitch: 6, distance: 8.8 },
+  side: { yaw: 90, pitch: 4, distance: 9.2 },
+  rear: { yaw: 180, pitch: 6, distance: 8.8 },
+  top: { yaw: 0, pitch: 78, distance: 9.4 },
+};
+
+interface SurfaceFrame {
+  origin: THREE.Vector3;
+  hitMesh?: THREE.Mesh;
+  normal: THREE.Vector3;
+  right: THREE.Vector3;
+  up: THREE.Vector3;
+  width: number;
+  height: number;
+}
+
+export class CarStudio {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private clock = new THREE.Clock();
+
+  private carRoot = new THREE.Group();
+  private decalRoot = new THREE.Group();
+  private anchorRoot = new THREE.Group();
+  private helpers = new THREE.Group();
+
+  private vehicle: VehicleSpec | null = null;
+  private bodyMeshes: THREE.Mesh[] = [];
+  private allMeshes: THREE.Mesh[] = [];
+  private paintMaterials: THREE.MeshPhysicalMaterial[] = [];
+  private bodyBox = new THREE.Box3();
+  private frames = new Map<SurfaceId, SurfaceFrame>();
+
+  private orthoRenderer: THREE.WebGLRenderer | null = null;
+  private orthoCameras: Array<{ key: ViewName; camera: THREE.OrthographicCamera }> = [];
+  private orthoContainer: HTMLElement | null = null;
+
+  private textureCache = new Map<string, THREE.Texture>();
+  private draco: DRACOLoader;
+  private gltf: GLTFLoader;
+  private resizeObserver: ResizeObserver | null = null;
+  private disposed = false;
+  private ro: ResizeObserver | null = null;
+
+  showGrid = true;
+  showAnchors = true;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+    const { clientWidth: w, clientHeight: h } = container;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
+    this.renderer.setSize(w || 800, h || 600);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    this.camera = new THREE.PerspectiveCamera(38, (w || 800) / (h || 600), 0.1, 200);
+    this.camera.position.set(5, 3, 8);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.075;
+    this.controls.minDistance = 3.2;
+    this.controls.maxDistance = 18;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.02;
+    this.controls.target.set(0, 0.85, 0);
+
+    this.scene.background = new THREE.Color(0x0b0d11);
+    this.scene.fog = new THREE.Fog(0x0b0d11, 26, 60);
+    this.scene.add(this.carRoot, this.decalRoot, this.anchorRoot, this.helpers);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.9;
+
+    this.buildLights();
+    this.buildGround();
+
+    this.draco = new DRACOLoader();
+    this.draco.setDecoderPath('/draco/');
+    this.gltf = new GLTFLoader();
+    this.gltf.setDRACOLoader(this.draco);
+
+    this.ro = new ResizeObserver(() => this.handleResize());
+    this.ro.observe(container);
+
+    this.renderer.setAnimationLoop(() => this.tick());
+  }
+
+  private buildLights() {
+    const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x11151c, 0.55);
+    this.scene.add(hemi);
+    const key = new THREE.DirectionalLight(0xffffff, 2.1);
+    key.position.set(6, 9, 7);
+    this.scene.add(key);
+    const fill = new THREE.DirectionalLight(0x9fc4ff, 0.85);
+    fill.position.set(-7, 4, -6);
+    this.scene.add(fill);
+    const rim = new THREE.DirectionalLight(0xffd9ef, 0.6);
+    rim.position.set(-2, 3, -9);
+    this.scene.add(rim);
+  }
+
+  private buildGround() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 128);
+    grad.addColorStop(0, 'rgba(120,140,180,0.42)');
+    grad.addColorStop(0.55, 'rgba(60,72,96,0.18)');
+    grad.addColorStop(1, 'rgba(11,13,17,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+    const tex = new THREE.CanvasTexture(canvas);
+    const plane = new THREE.Mesh(
+      new THREE.PlaneGeometry(26, 26),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
+    );
+    plane.rotation.x = -Math.PI / 2;
+    plane.position.y = 0.002;
+    this.helpers.add(plane);
+
+    const grid = new THREE.GridHelper(30, 30, 0x2b3240, 0x191d24);
+    grid.position.y = 0.001;
+    grid.name = 'grid';
+    this.helpers.add(grid);
+  }
+
+  setGrid(visible: boolean) {
+    this.showGrid = visible;
+    const grid = this.helpers.getObjectByName('grid');
+    if (grid) grid.visible = visible;
+  }
+
+  /* ------------------------------- 车模加载 ------------------------------- */
+
+  async loadVehicle(spec: VehicleSpec) {
+    this.vehicle = spec;
+    this.bodyMeshes = [];
+    this.paintMaterials = [];
+    this.frames.clear();
+    this.clearGroup(this.carRoot);
+    this.clearGroup(this.decalRoot);
+    this.clearGroup(this.anchorRoot);
+
+    if (spec.kind === 'glb' && spec.glbUrl) {
+      const gltf = await this.gltf.loadAsync(spec.glbUrl);
+      const mountRY = this.mountRotY(spec);
+      const pivotY = new THREE.Group();
+      pivotY.rotation.y = mountRY;
+      const pivotX = new THREE.Group();
+      pivotX.rotation.x = spec.mount?.upAxis === 'z' ? -Math.PI / 2 : 0;
+      pivotY.add(pivotX);
+      pivotX.add(gltf.scene);
+
+      const dropped: THREE.Object3D[] = [];
+      gltf.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const name = `${mesh.name} ${mesh.parent?.name ?? ''}`;
+        if (spec.ignoreMeshes?.some((n) => name.includes(n)) || /^RYY(\.|\s|$)/.test(name.trim())) {
+          dropped.push(mesh);
+          return;
+        }
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        const isPaint = spec.paintMaterials?.some((m) =>
+          Array.isArray(mesh.material) ? mesh.material.some((mm) => mm.name === m) : mesh.material?.name === m,
+        );
+        if (isPaint) {
+          const upgraded = this.upgradePaint(mesh.material as THREE.MeshStandardMaterial);
+          mesh.material = upgraded;
+          this.paintMaterials.push(upgraded);
+        }
+      });
+      dropped.forEach((obj) => obj.removeFromParent());
+      this.allMeshes = this.collectMeshes(gltf.scene);
+
+      this.carRoot.add(pivotY);
+
+      // 归一化到目标车长
+      const box = new THREE.Box3().setFromObject(pivotY);
+      const size = box.getSize(new THREE.Vector3());
+      const length = Math.max(size.x, size.z);
+      const scale = spec.targetLength / (length || spec.targetLength);
+      pivotY.scale.setScalar(scale);
+
+      if (spec.wheels) {
+        await this.buildWheels(spec, gltf.scene, scale);
+      }
+
+      // 落地 + 居中
+      const finalBox = new THREE.Box3().setFromObject(this.carRoot);
+      const center = finalBox.getCenter(new THREE.Vector3());
+      this.carRoot.position.set(-center.x, -finalBox.min.y, -center.z);
+      this.bodyBox = new THREE.Box3().setFromObject(this.carRoot);
+
+      const bodyNames = spec.bodyMeshes;
+      const paintNames = spec.paintMaterials ?? [];
+      gltf.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const matName = (mesh.material as THREE.Material | undefined)?.name ?? '';
+        if (bodyNames.some((n) => (mesh.name || '').includes(n)) || (paintNames.length > 0 && paintNames.includes(matName))) {
+          this.bodyMeshes.push(mesh);
+        }
+      });
+      if (!this.bodyMeshes.length) this.bodyMeshes.push(...this.collectMeshes(gltf.scene));
+    } else {
+      const group = new THREE.Group();
+      group.name = 'procedural';
+      // 参数化车身由 UI 侧的 builder 提供
+      const builder = (window as unknown as { __buildProceduralCar?: (spec: VehicleSpec) => THREE.Group })
+        .__buildProceduralCar;
+      if (!builder) throw new Error('参数化车身构建器未加载');
+      const built = builder(spec);
+      group.add(built);
+      this.carRoot.add(group);
+      const box = new THREE.Box3().setFromObject(this.carRoot);
+      const size = box.getSize(new THREE.Vector3());
+      const length = Math.max(size.x, size.z);
+      const scale = spec.targetLength / (length || spec.targetLength);
+      group.scale.setScalar(scale);
+      const finalBox = new THREE.Box3().setFromObject(this.carRoot);
+      const center = finalBox.getCenter(new THREE.Vector3());
+      this.carRoot.position.set(-center.x, -finalBox.min.y, -center.z);
+      this.bodyBox = new THREE.Box3().setFromObject(this.carRoot);
+      group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        if (spec.bodyMeshes.includes(mesh.name)) this.bodyMeshes.push(mesh);
+        if (spec.paintMaterials?.includes(mesh.name) || mesh.name === 'g6-body') {
+          const mat = this.upgradePaint(mesh.material as THREE.MeshStandardMaterial);
+          mesh.material = mat;
+          this.paintMaterials.push(mat);
+        }
+      });
+    }
+
+    this.buildSurfaceFrames();
+    this.frameCamera(VIEW_PRESET.persp);
+  }
+
+  private mountRotY(spec: VehicleSpec) {
+    const mount = spec.mount;
+    if (!mount) return THREE.MathUtils.degToRad(spec.rotationY ?? 0);
+    if (mount.frontAxis === 'x') return mount.frontSign === 1 ? -Math.PI / 2 : Math.PI / 2;
+    return mount.frontSign === 1 ? 0 : Math.PI;
+  }
+
+  private async buildWheels(spec: VehicleSpec, bodyScene: THREE.Object3D, scale: number) {
+    if (!spec.wheels) return;
+    const gltf = await this.gltf.loadAsync(spec.wheels.glbUrl);
+    const proto = gltf.scene;
+
+    // 自动判定轮轴方向：包围盒最薄的一轴即轴向，转到车的 X 轴
+    const protoBox = new THREE.Box3().setFromObject(proto);
+    const protoSize = protoBox.getSize(new THREE.Vector3());
+    const dims = [protoSize.x, protoSize.y, protoSize.z];
+    const axle = dims.indexOf(Math.min(...dims));
+    const wheelRotY = axle === 2 ? Math.PI / 2 : axle === 1 ? 0 : 0;
+
+    const { wheelbaseMm, trackMm, radiusMm } = spec.wheels;
+    const slots: Array<[number, number, boolean]> = [
+      [trackMm / 2000, wheelbaseMm / 2000, false],
+      [-trackMm / 2000, wheelbaseMm / 2000, true],
+      [trackMm / 2000, -wheelbaseMm / 2000, false],
+      [-trackMm / 2000, -wheelbaseMm / 2000, true],
+    ];
+
+    for (const [x, z, flip] of slots) {
+      const holder = new THREE.Group();
+      holder.position.set(x, radiusMm / 1000, z);
+      holder.rotation.y = flip ? Math.PI : 0;
+
+      const rotor = new THREE.Group();
+      rotor.rotation.y = wheelRotY;
+      const clone = proto.clone(true);
+      rotor.add(clone);
+      rotor.updateMatrixWorld(true);
+
+      const box = new THREE.Box3().setFromObject(rotor);
+      const center = box.getCenter(new THREE.Vector3());
+      clone.position.sub(center);
+      rotor.scale.setScalar(scale);
+
+      holder.add(rotor);
+      this.carRoot.add(holder);
+    }
+    void bodyScene;
+  }
+
+  private collectMeshes(root: THREE.Object3D) {
+    const out: THREE.Mesh[] = [];
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) out.push(m);
+    });
+    return out;
+  }
+
+  private upgradePaint(source: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial) {
+    if ((source as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) return source as THREE.MeshPhysicalMaterial;
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#ffffff'),
+      map: null,
+      normalMap: source.normalMap ?? null,
+      roughnessMap: source.roughnessMap ?? null,
+      metalnessMap: source.metalnessMap ?? null,
+      aoMap: source.aoMap ?? null,
+      metalness: source.metalness ?? 0.4,
+      roughness: source.roughness ?? 0.35,
+      clearcoat: 1,
+      clearcoatRoughness: 0.05,
+      side: THREE.DoubleSide,
+    });
+    mat.name = source.name;
+    return mat;
+  }
+
+  private buildSurfaceFrames() {
+    const spec = this.vehicle;
+    if (!spec) return;
+    this.carRoot.updateMatrixWorld(true);
+    this.frames.clear();
+
+    for (const surface of Object.keys(spec.surfaces) as SurfaceId[]) {
+      const s = spec.surfaces[surface];
+      const normal = new THREE.Vector3(...s.normal).normalize();
+      const horizontal = Math.abs(normal.y) > 0.7;
+      const ref = horizontal ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+      const right = new THREE.Vector3().crossVectors(normal, ref).normalize();
+      const up = new THREE.Vector3().crossVectors(right, normal).normalize();
+
+      const dir = new THREE.Vector3(...s.probe.dir).normalize();
+      const origin = this.probeToWorld(s.probe.origin);
+      const hit = this.probeHit(origin, dir);
+
+      if (!hit) continue;
+      const frameRight = horizontal ? right.clone() : right.clone().multiplyScalar(-1);
+      let frameUp = up.clone();
+      if (frameUp.y < 0) {
+        frameUp = frameUp.multiplyScalar(-1);
+        frameRight.multiplyScalar(-1);
+      }
+      this.frames.set(surface, {
+        origin: hit.point.clone(),
+        normal,
+        right: frameRight,
+        up: frameUp,
+        width: s.extent[0],
+        height: s.extent[1],
+        hitMesh: hit.object as THREE.Mesh,
+      });
+    }
+  }
+
+  /** 探针：先按配置射线，未命中就在垂直平面内做网格搜索（不同车模曲面差异很大） */
+  private probeHit(origin: THREE.Vector3, dir: THREE.Vector3): THREE.Intersection | null {
+    const first = this.castRay(origin, dir);
+    if (first) return first;
+
+    const basisA = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0));
+    if (basisA.lengthSq() < 1e-4) basisA.crossVectors(dir, new THREE.Vector3(0, 0, 1));
+    basisA.normalize();
+    const basisB = new THREE.Vector3().crossVectors(dir, basisA).normalize();
+
+    const box = this.bodyBox.isEmpty() ? new THREE.Box3(new THREE.Vector3(-2.4, 0, -2.4), new THREE.Vector3(2.4, 1.6, 2.4)) : this.bodyBox;
+    const size = box.getSize(new THREE.Vector3());
+    const stepA = size.x * 0.05;
+    const stepB = size.y * 0.05;
+    const offsets: Array<[number, number]> = [];
+    for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) if (a || b) offsets.push([a, b]);
+    offsets.sort((p, q) => p[0] * p[0] + p[1] * p[1] - (q[0] * q[0] + q[1] * q[1]));
+
+    for (const [a, b] of offsets) {
+      const p = origin.clone().addScaledVector(basisA, a * stepA).addScaledVector(basisB, b * stepB);
+      const hit = this.castRay(p, dir);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  private castRay(origin: THREE.Vector3, dir: THREE.Vector3) {
+    const raycaster = new THREE.Raycaster(origin, dir, 0, 60);
+    const targets = this.allMeshes.length ? this.allMeshes : this.bodyMeshes;
+    const hits = raycaster.intersectObjects(targets, false);
+    return hits[0] ?? null;
+  }
+
+  private probeToWorld(v: [number, number, number]) {
+    const box = this.bodyBox.isEmpty() ? new THREE.Box3(new THREE.Vector3(-2.4, 0, -2.4), new THREE.Vector3(2.4, 1.6, 2.4)) : this.bodyBox;
+    return new THREE.Vector3(
+      box.min.x + v[0] * (box.max.x - box.min.x),
+      box.min.y + v[1] * (box.max.y - box.min.y),
+      box.min.z + v[2] * (box.max.z - box.min.z),
+    );
+  }
+
+  private raycastBody(origin: THREE.Vector3, dir: THREE.Vector3): THREE.Intersection | null {
+    const raycaster = new THREE.Raycaster(origin, dir, 0, 60);
+    const hits = raycaster.intersectObjects(this.bodyMeshes, false);
+    return hits[0] ?? null;
+  }
+
+  /* -------------------------------- 车漆/贴花 ------------------------------- */
+
+  setPaint(paint: Paint) {
+    const color = new THREE.Color(paint.color);
+    for (const mat of this.paintMaterials) {
+      mat.color.copy(color);
+      mat.metalness = paint.metalness;
+      mat.roughness = paint.roughness;
+      mat.clearcoat = paint.clearcoat;
+      mat.clearcoatRoughness = paint.clearcoatRoughness;
+      mat.needsUpdate = true;
+    }
+  }
+
+  applyDecals(decals: Decal[]) {
+    this.clearGroup(this.decalRoot);
+    const spec = this.vehicle;
+    if (!spec) return;
+    // 贴花需要正确的 world matrix 才能换算到网格局部空间
+    this.carRoot.updateMatrixWorld(true);
+    for (const decal of decals) {
+      if (!decal.visible) continue;
+      const frame = this.frames.get(decal.surface);
+      if (!frame) continue;
+      const width = frame.width * decal.width;
+      const height = frame.height * decal.height;
+      const center = frame.origin
+        .clone()
+        .addScaledVector(frame.normal, 0.006)
+        .addScaledVector(frame.right, decal.u * frame.width)
+        .addScaledVector(frame.up, decal.v * frame.height);
+
+      const texture = this.texture(decal.url, decal.flipX);
+      const material = new THREE.MeshStandardMaterial({
+        map: texture,
+        transparent: true,
+        opacity: decal.opacity,
+        roughness: 0.55,
+        metalness: 0.0,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -8,
+        polygonOffsetUnits: -8,
+        blending:
+          decal.blend === 'add' ? THREE.AdditiveBlending : decal.blend === 'multiply' ? THREE.MultiplyBlending : THREE.NormalBlending,
+        side: THREE.DoubleSide,
+      });
+
+      const targets = this.bodyMeshes.length ? this.bodyMeshes : [];
+      if (frame.hitMesh && !targets.includes(frame.hitMesh)) targets.push(frame.hitMesh);
+      const ordered = [frame.hitMesh, ...targets].filter(Boolean) as THREE.Mesh[];
+      const seen = new Set<THREE.Mesh>();
+      let placed = 0;
+
+      for (const mesh of ordered) {
+        if (!mesh || seen.has(mesh)) continue;
+        seen.add(mesh);
+        const projector = new THREE.Object3D();
+        projector.position.copy(center);
+        projector.lookAt(center.clone().add(frame.normal));
+        projector.rotateZ(THREE.MathUtils.degToRad(-decal.rotation));
+        projector.updateMatrixWorld();
+
+        let geometry: THREE.BufferGeometry | null = null;
+        try {
+          // DecalGeometry 内部会把顶点乘 mesh.matrixWorld，因此传世界坐标与世界尺寸
+          geometry = new DecalGeometry(
+            mesh,
+            center.clone(),
+            projector.rotation.clone(),
+            new THREE.Vector3(width, height, 1.4),
+          );
+        } catch {
+          geometry = null;
+        }
+        if (!geometry || !geometry.attributes.position || geometry.attributes.position.count === 0) continue;
+
+        const decalMesh = new THREE.Mesh(geometry, material);
+        decalMesh.renderOrder = 2;
+        decalMesh.name = `decal:${decal.id}`;
+        this.decalRoot.add(decalMesh);
+        placed++;
+        if (placed >= 2) break;
+      }
+    }
+  }
+
+  private texture(url: string, flipX: boolean) {
+    const key = `${url}|${flipX ? 'f' : 'n'}`;
+    const cached = this.textureCache.get(key);
+    if (cached) return cached;
+    const tex = new THREE.TextureLoader().load(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    if (flipX) {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.repeat.x = -1;
+      tex.offset.x = 1;
+    }
+    this.textureCache.set(key, tex);
+    return tex;
+  }
+
+  /* --------------------------------- 锚点 --------------------------------- */
+
+  applyAnchors(anchors: Anchor[]) {
+    this.clearGroup(this.anchorRoot);
+    this.anchorRoot.visible = this.showAnchors;
+    for (const anchor of anchors) {
+      const frame = this.frames.get(anchor.surface);
+      if (!frame) continue;
+      const point = frame.origin
+        .clone()
+        .addScaledVector(frame.normal, 0.012)
+        .addScaledVector(frame.right, anchor.u * frame.width)
+        .addScaledVector(frame.up, anchor.v * frame.height);
+
+      const g = new THREE.Group();
+      g.position.copy(point);
+      g.lookAt(point.clone().add(frame.normal));
+
+      const mat = new THREE.LineBasicMaterial({ color: 0x37e6ff, transparent: true, opacity: 0.95 });
+      const size = 0.055;
+      const pts = [
+        new THREE.Vector3(-size, 0, 0),
+        new THREE.Vector3(size, 0, 0),
+        new THREE.Vector3(0, -size, 0),
+        new THREE.Vector3(0, size, 0),
+      ];
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const lines = new THREE.LineSegments(geo, mat);
+      g.add(lines);
+
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(size * 0.62, size * 0.72, 24),
+        new THREE.MeshBasicMaterial({ color: 0x37e6ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+      );
+      g.add(ring);
+
+      const label = this.makeLabel(anchor.label);
+      label.scale.setScalar(0.16);
+      label.position.set(size * 1.5, size * 1.5, 0);
+      g.add(label);
+      this.anchorRoot.add(g);
+    }
+  }
+
+  setAnchorsVisible(visible: boolean) {
+    this.showAnchors = visible;
+    this.anchorRoot.visible = visible;
+  }
+
+  private makeLabel(text: string) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = 'rgba(8,16,22,0.78)';
+    ctx.beginPath();
+    ctx.roundRect(8, 8, 112, 112, 24);
+    ctx.fill();
+    ctx.strokeStyle = '#37e6ff';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.fillStyle = '#bff6ff';
+    ctx.font = 'bold 68px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 64, 68);
+    const tex = new THREE.CanvasTexture(canvas);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    return sprite;
+  }
+
+  /* --------------------------------- 机位 --------------------------------- */
+
+  setView(view: ViewName) {
+    const preset = VIEW_PRESET[view];
+    this.frameCamera(preset);
+    this.controls.target.set(0, this.vehicle ? this.bodyBox.max.y * 0.42 : 0.85, 0);
+    this.controls.update();
+  }
+
+  setCamera(camera: { yaw: number; pitch: number; distance: number }) {
+    this.frameCamera(camera);
+    this.controls.update();
+  }
+
+  private frameCamera(preset: { yaw: number; pitch: number; distance: number }) {
+    const target = this.controls.target.clone();
+    const yaw = THREE.MathUtils.degToRad(preset.yaw);
+    const pitch = THREE.MathUtils.degToRad(preset.pitch);
+    const d = preset.distance;
+    this.camera.position.set(
+      target.x + d * Math.cos(pitch) * Math.sin(yaw),
+      target.y + d * Math.sin(pitch),
+      target.z + d * Math.cos(pitch) * Math.cos(yaw),
+    );
+    this.camera.lookAt(target);
+  }
+
+  getCameraState() {
+    const target = this.controls.target;
+    const offset = this.camera.position.clone().sub(target);
+    const distance = offset.length();
+    const yaw = THREE.MathUtils.radToDeg(Math.atan2(offset.x, offset.z));
+    const pitch = THREE.MathUtils.radToDeg(Math.asin(offset.y / distance));
+    return { yaw: Math.round(yaw), pitch: Math.round(pitch), distance: Number(distance.toFixed(2)) };
+  }
+
+  onCameraChange(cb: (state: { yaw: number; pitch: number; distance: number }) => void) {
+    let firing = false;
+    this.controls.addEventListener('end', () => {
+      if (firing) return;
+      firing = true;
+      setTimeout(() => (firing = false), 120);
+      cb(this.getCameraState());
+    });
+  }
+
+  /* -------------------------------- 三视图 -------------------------------- */
+
+  mountOrthoViews(container: HTMLElement) {
+    this.orthoContainer = container;
+    const { clientWidth: w, clientHeight: h } = container;
+    this.orthoRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
+    this.orthoRenderer.setSize(w || 560, h || 360);
+    this.orthoRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.orthoRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.orthoRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.orthoRenderer.domElement.style.width = '100%';
+    this.orthoRenderer.domElement.style.height = '100%';
+    this.orthoRenderer.domElement.style.display = 'block';
+    container.appendChild(this.orthoRenderer.domElement);
+
+    const keys: ViewName[] = ['front', 'side', 'rear', 'top'];
+    this.orthoCameras = keys.map((key) => ({
+      key,
+      camera: new THREE.OrthographicCamera(-2.5, 2.5, 1.8, -1.8, 0.1, 60),
+    }));
+    this.updateOrthoCameras();
+  }
+
+  private updateOrthoCameras() {
+    if (!this.vehicle) return;
+    const box = this.bodyBox.isEmpty() ? new THREE.Box3(new THREE.Vector3(-2.4, 0, -2.4), new THREE.Vector3(2.4, 1.6, 2.4)) : this.bodyBox;
+    const center = box.getCenter(new THREE.Vector3());
+    const radius =
+      Math.max(box.max.x - box.min.x, box.max.z - box.min.z, box.max.y - box.min.y) * 0.5 * 1.12;
+    const cw = this.orthoContainer?.clientWidth ?? 560;
+    const ch = this.orthoContainer?.clientHeight ?? 360;
+    const cellAspect = Math.max(0.8, cw / 2 / Math.max(1, ch / 2));
+    const span = radius;
+    for (const { key, camera } of this.orthoCameras) {
+      const dir = new THREE.Vector3(...(this.vehicle.views[key === 'persp' ? 'front' : key] as [number, number, number])).normalize();
+      const dist = span * 4;
+      camera.position.copy(center).addScaledVector(dir, dist);
+      camera.up.set(0, key === 'top' ? 0 : 1, key === 'top' ? -1 : 0);
+      camera.lookAt(center);
+      camera.left = -span * cellAspect;
+      camera.right = span * cellAspect;
+      camera.top = span;
+      camera.bottom = -span;
+      camera.updateProjectionMatrix();
+    }
+  }
+
+  private renderOrtho() {
+    const renderer = this.orthoRenderer;
+    const container = this.orthoContainer;
+    if (!renderer || !container) return;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const halfW = Math.floor(w / 2);
+    const halfH = Math.floor(h / 2);
+    const prevBg = this.scene.background;
+    this.scene.background = new THREE.Color(0x0e1116);
+    renderer.setScissorTest(true);
+    this.orthoCameras.forEach(({ camera }, index) => {
+      const x = (index % 2) * halfW;
+      const y = index < 2 ? halfH : 0;
+      renderer.setViewport(x, y, halfW, halfH);
+      renderer.setScissor(x, y, halfW, halfH);
+      renderer.render(this.scene, camera);
+    });
+    renderer.setScissorTest(false);
+    this.scene.background = prevBg;
+  }
+
+  /* --------------------------------- 渲染 --------------------------------- */
+
+  private tick() {
+    if (this.disposed) return;
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+    this.renderOrtho();
+    this.clock.getDelta();
+  }
+
+  private handleResize() {
+    const { clientWidth: w, clientHeight: h } = this.container;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    if (this.orthoContainer && this.orthoRenderer) {
+      const ow = this.orthoContainer.clientWidth;
+      const oh = this.orthoContainer.clientHeight;
+      if (ow && oh) this.orthoRenderer.setSize(ow, oh, false);
+    }
+  }
+
+  captureMain() {
+    this.renderer.render(this.scene, this.camera);
+    return this.renderer.domElement.toDataURL('image/png');
+  }
+
+  captureOrtho() {
+    this.renderOrtho();
+    return this.orthoRenderer?.domElement.toDataURL('image/png') ?? '';
+  }
+
+  private clearGroup(group: THREE.Group) {
+    for (const child of [...group.children]) {
+      group.remove(child);
+      child.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.geometry?.dispose?.();
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach((m) => m?.dispose?.());
+        }
+      });
+    }
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.renderer.setAnimationLoop(null);
+    this.ro?.disconnect();
+    this.controls.dispose();
+    this.clearGroup(this.carRoot);
+    this.clearGroup(this.decalRoot);
+    this.textureCache.forEach((t) => t.dispose());
+    this.textureCache.clear();
+    this.renderer.dispose();
+    this.orthoRenderer?.dispose();
+    this.renderer.domElement.remove();
+    this.orthoRenderer?.domElement.remove();
+    void this.resizeObserver;
+  }
+}
+
+export const SURFACE_ORDER: SurfaceId[] = ['hood', 'roof', 'left', 'right', 'front', 'rear'];
+export { SURFACE_LABELS };
+export type { DesignDoc };

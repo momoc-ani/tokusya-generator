@@ -1,0 +1,136 @@
+import type {
+  AiEngineConfig,
+  Anchor,
+  ChatEvent,
+  DesignDoc,
+  DesignVersion,
+  MediaAsset,
+  PrintManifest,
+  Provider,
+  SurfaceId,
+} from '@tokusya/shared';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      ...(init?.body && !(init.body instanceof FormData) ? { 'content-type': 'application/json' } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    let detail = `${res.status}`;
+    try {
+      const data = (await res.json()) as { error?: string };
+      detail = data.error ?? detail;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(detail);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  health: () => request<{ ok: boolean; engine: string; ai: AiEngineConfig }>('/api/health'),
+
+  designs: () => request<DesignDoc[]>('/api/designs'),
+  design: (id: string) => request<DesignDoc>(`/api/designs/${id}`),
+  createDesign: (body: Partial<DesignDoc>) =>
+    request<DesignDoc>('/api/designs', { method: 'POST', body: JSON.stringify(body) }),
+  patchDesign: (id: string, body: Partial<DesignDoc>) =>
+    request<DesignDoc>(`/api/designs/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteDesign: (id: string) => request<{ ok: boolean }>(`/api/designs/${id}`, { method: 'DELETE' }),
+
+  versions: (id: string) => request<DesignVersion[]>(`/api/designs/${id}/versions`),
+  snapshot: (id: string, label: string) =>
+    request<DesignVersion>(`/api/designs/${id}/versions`, { method: 'POST', body: JSON.stringify({ label }) }),
+  restore: (id: string, versionId: string) =>
+    request<DesignDoc>(`/api/designs/${id}/versions/${versionId}/restore`, { method: 'POST' }),
+
+  generateAnchors: (id: string, surfaces: SurfaceId[]) =>
+    request<DesignDoc>(`/api/designs/${id}/anchors`, { method: 'POST', body: JSON.stringify({ surfaces }) }),
+  moveAnchor: (id: string, anchorId: string, patch: { u?: number; v?: number; label?: string }) =>
+    request<DesignDoc>(`/api/designs/${id}/anchors/${anchorId}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  printPreview: (id: string) =>
+    request<{ print: DesignDoc['print']; preview: unknown[]; anchors: Anchor[] }>(`/api/designs/${id}/print`),
+  printSheets: (id: string) => request<PrintManifest>(`/api/designs/${id}/print/sheets`, { method: 'POST' }),
+  verifyPrint: (id: string, body: { surface: SurfaceId; measuredMm: number; code?: string }) =>
+    request<{ print: DesignDoc['print']; expectedMm: number; deltaPct: number; scaleFactor: number }>(
+      `/api/designs/${id}/print/verify`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  media: () => request<MediaAsset[]>('/api/media'),
+  uploadMedia: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<MediaAsset>('/api/media/upload', { method: 'POST', body: form });
+  },
+  importMedia: (url: string) =>
+    request<MediaAsset>('/api/media/import', { method: 'POST', body: JSON.stringify({ url }) }),
+  deleteMedia: (id: string) => request<{ ok: boolean }>(`/api/media/${id}`, { method: 'DELETE' }),
+  generateMedia: (body: { providerId?: string; modelId?: string; prompt: string }) =>
+    request<{ asset: MediaAsset }>('/api/media/generate', { method: 'POST', body: JSON.stringify(body) }),
+
+  providers: () => request<Provider[]>('/api/providers'),
+  createProvider: (body: Partial<Provider>) =>
+    request<Provider>('/api/providers', { method: 'POST', body: JSON.stringify(body) }),
+  patchProvider: (id: string, body: Partial<Provider>) =>
+    request<Provider>(`/api/providers/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteProvider: (id: string) => request<{ ok: boolean }>(`/api/providers/${id}`, { method: 'DELETE' }),
+  probeProvider: (id: string) =>
+    request<{ ok: boolean; detail: string }>(`/api/providers/${id}/probe`, { method: 'POST' }),
+  uploadWorkflow: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<{ ok: boolean; detected: Record<string, unknown> }>(`/api/providers/${id}/workflow`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+
+  settings: () => request<{ ai: AiEngineConfig; ui: { grid: boolean; environment: string } }>('/api/settings'),
+  patchAi: (body: Record<string, unknown>) =>
+    request<AiEngineConfig>('/api/settings/ai', { method: 'PATCH', body: JSON.stringify(body) }),
+};
+
+export interface ChatHandlers {
+  onEvent: (event: ChatEvent) => void;
+}
+
+export async function chatStream(
+  body: { designId: string; message: string; history: Array<{ role: 'user' | 'assistant'; content: string }> },
+  handlers: ChatHandlers,
+): Promise<void> {
+  const res = await fetch('/api/ai/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.body) throw new Error(`对话服务不可用：${res.status}`);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let index = buffer.indexOf('\n\n');
+    while (index >= 0) {
+      const chunk = buffer.slice(0, index);
+      buffer = buffer.slice(index + 2);
+      const line = chunk.split('\n').find((l) => l.startsWith('data: '));
+      if (line) {
+        try {
+          handlers.onEvent(JSON.parse(line.slice(6)) as ChatEvent);
+        } catch {
+          /* 忽略心跳等非 JSON 行 */
+        }
+      }
+      index = buffer.indexOf('\n\n');
+    }
+  }
+}

@@ -1,0 +1,167 @@
+import { useEffect, useRef, useState } from 'react';
+import { getVehicle, type DesignDoc } from '@tokusya/shared';
+import { CarStudio, type ViewName } from '../studio/CarStudio';
+
+const VIEWS: Array<{ key: ViewName; label: string }> = [
+  { key: 'persp', label: '自由视角' },
+  { key: 'front', label: '前' },
+  { key: 'side', label: '侧' },
+  { key: 'rear', label: '后' },
+  { key: 'top', label: '顶' },
+];
+
+interface StageProps {
+  design: DesignDoc;
+  onStudio: (studio: CarStudio | null) => void;
+  onCameraChange: (camera: { yaw: number; pitch: number; distance: number }) => void;
+  showAnchors: boolean;
+  showGrid: boolean;
+}
+
+export function Stage({ design, onStudio, onCameraChange, showAnchors, showGrid }: StageProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [studio, setStudio] = useState<CarStudio | null>(null);
+  const loadedVehicle = useRef<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [view, setView] = useState<ViewName>('persp');
+
+  useEffect(() => {
+    if (!hostRef.current) return;
+    const instance = new CarStudio(hostRef.current);
+    instance.onCameraChange(onCameraChange);
+    setStudio(instance);
+    onStudio(instance);
+    return () => {
+      onStudio(null);
+      instance.dispose();
+      setStudio(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!studio) return;
+    if (loadedVehicle.current === design.vehicleId) return;
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    studio
+      .loadVehicle(getVehicle(design.vehicleId))
+      .then(() => {
+        if (cancelled) return;
+        loadedVehicle.current = design.vehicleId;
+        studio.setPaint(design.paint);
+        studio.applyAnchors(design.anchors);
+        studio.applyDecals(design.decals);
+        studio.setCamera(design.camera);
+        studio.setAnchorsVisible(showAnchors);
+        studio.setGrid(showGrid);
+        setLoading(false);
+      })
+      .catch((err: Error) => {
+        if (cancelled) return;
+        setError(err.message || '车模加载失败');
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studio, design.vehicleId]);
+
+  useEffect(() => {
+    studio?.setPaint(design.paint);
+  }, [studio, design.paint]);
+
+  useEffect(() => {
+    studio?.applyDecals(design.decals);
+  }, [studio, design.decals]);
+
+  useEffect(() => {
+    studio?.applyAnchors(design.anchors);
+  }, [studio, design.anchors]);
+
+  useEffect(() => {
+    studio?.setAnchorsVisible(showAnchors);
+  }, [studio, showAnchors]);
+
+  useEffect(() => {
+    studio?.setGrid(showGrid);
+  }, [studio, showGrid]);
+
+  const vehicle = getVehicle(design.vehicleId);
+
+  return (
+    <div className="stage">
+      <div className="stage-canvas" ref={hostRef} />
+
+      <div className="stage-toolbar">
+        {VIEWS.map((v) => (
+          <button
+            key={v.key}
+            className={view === v.key ? 'active' : ''}
+            onClick={() => {
+              setView(v.key);
+              studio?.setView(v.key);
+            }}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="stage-badges">
+        <span className="badge live">{vehicle.name}</span>
+        {vehicle.dimensions && (
+          <span className="badge">
+            {vehicle.dimensions.length} × {vehicle.dimensions.width} × {vehicle.dimensions.height} mm · 轴距{' '}
+            {vehicle.dimensions.wheelbase}
+          </span>
+        )}
+        {vehicle.demoOnly && <span className="badge warn">官方资产 · 仅本地演示</span>}
+        <span className="badge">{design.decals.length} 张贴花</span>
+        <span className="badge">{design.anchors.length} 个锚点</span>
+      </div>
+
+      <div className="stage-hint">左键旋转 · 滚轮缩放 · 右键平移</div>
+
+      {(loading || error) && (
+        <div className="loading-veil">
+          {error ? `加载失败：${error}` : <span className="spin" />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function OrthoPanel({ studio }: { studio: CarStudio | null }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    if (!studio || !ref.current || mounted.current) return;
+    studio.mountOrthoViews(ref.current);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, [studio]);
+
+  return (
+    <div className="ortho">
+      <div className="section-title">
+        三视图 <b>正交投影 · 实时联动</b>
+      </div>
+      <div className="ortho-canvas">
+        <div ref={ref} style={{ position: 'absolute', inset: 0 }} />
+        <div className="ortho-labels">
+          <span>FRONT 正视</span>
+          <span>SIDE 侧视</span>
+          <span>REAR 后视</span>
+          <span>TOP 顶视</span>
+        </div>
+      </div>
+    </div>
+  );
+}
