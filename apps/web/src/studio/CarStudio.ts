@@ -57,6 +57,7 @@ export class CarStudio {
   private orthoContainer: HTMLElement | null = null;
 
   private textureCache = new Map<string, THREE.Texture>();
+  private ephemeralTextures = new Set<THREE.Texture>();
   private draco: DRACOLoader;
   private gltf: GLTFLoader;
   private resizeObserver: ResizeObserver | null = null;
@@ -584,6 +585,9 @@ export class CarStudio {
 
   applyDecals(decals: Decal[]) {
     this.clearGroup(this.decalRoot);
+    // 绘制层纹理是 data URL，每次重绘都会换新，必须及时释放
+    this.ephemeralTextures.forEach((tex) => tex.dispose());
+    this.ephemeralTextures.clear();
     const spec = this.vehicle;
     if (!spec) return;
     // 贴花需要正确的 world matrix 才能换算到网格局部空间
@@ -656,6 +660,13 @@ export class CarStudio {
   }
 
   private texture(url: string, flipX: boolean) {
+    if (url.startsWith('data:')) {
+      const tex = new THREE.TextureLoader().load(url);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      this.ephemeralTextures.add(tex);
+      return tex;
+    }
     const key = `${url}|${flipX ? 'f' : 'n'}`;
     const cached = this.textureCache.get(key);
     if (cached) return cached;

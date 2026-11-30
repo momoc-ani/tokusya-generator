@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { getVehicle, type DesignDoc } from '@tokusya/shared';
+import { getVehicle, type Decal, type DesignDoc } from '@tokusya/shared';
+import { renderPaintLayer } from '../studio/paintTexture';
 import { CarStudio, type ViewName } from '../studio/CarStudio';
 
 const VIEWS: Array<{ key: ViewName; label: string }> = [
@@ -25,6 +26,35 @@ export function Stage({ design, onStudio, onCameraChange, showAnchors, showGrid 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [view, setView] = useState<ViewName>('persp');
+
+  const vehicle = getVehicle(design.vehicleId);
+
+  // 面内绘制层 → 满幅贴花（纹理由笔画实时渲染）
+  const paintDecals: Decal[] = (design.paintLayers ?? [])
+    .map((layer): Decal | null => {
+      const spec = vehicle.surfaces[layer.surface];
+      if (!spec) return null;
+      const url = renderPaintLayer(layer, spec.extent[0] / spec.extent[1]);
+      if (!url) return null;
+      return {
+        id: `paint-${layer.surface}`,
+        name: `绘制层 · ${layer.surface}`,
+        url,
+        surface: layer.surface,
+        u: 0,
+        v: 0,
+        width: 1,
+        height: 1,
+        rotation: 0,
+        opacity: layer.opacity,
+        blend: 'normal' as const,
+        flipX: false,
+        visible: true,
+      };
+    })
+    .filter((decal): decal is Decal => decal !== null);
+  const paintRef = useRef<Decal[]>(paintDecals);
+  paintRef.current = paintDecals;
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -54,7 +84,7 @@ export function Stage({ design, onStudio, onCameraChange, showAnchors, showGrid 
         studio.setPaint(design.paint);
         studio.applyWrap(design.wrap);
         studio.applyAnchors(design.anchors);
-        studio.applyDecals(design.decals);
+        studio.applyDecals([...design.decals, ...paintRef.current]);
         studio.setCamera(design.camera);
         studio.setAnchorsVisible(showAnchors);
         studio.setGrid(showGrid);
@@ -80,8 +110,8 @@ export function Stage({ design, onStudio, onCameraChange, showAnchors, showGrid 
   }, [studio, design.wrap]);
 
   useEffect(() => {
-    studio?.applyDecals(design.decals);
-  }, [studio, design.decals]);
+    studio?.applyDecals([...design.decals, ...paintRef.current]);
+  }, [studio, design.decals, paintDecals]);
 
   useEffect(() => {
     studio?.applyAnchors(design.anchors);
@@ -94,8 +124,6 @@ export function Stage({ design, onStudio, onCameraChange, showAnchors, showGrid 
   useEffect(() => {
     studio?.setGrid(showGrid);
   }, [studio, showGrid]);
-
-  const vehicle = getVehicle(design.vehicleId);
 
   return (
     <div className="stage">

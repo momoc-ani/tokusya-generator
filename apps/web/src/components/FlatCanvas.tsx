@@ -4,6 +4,8 @@ import {
   getVehicle,
   type Decal,
   type DesignDoc,
+  type PaintLayer,
+  type Stroke,
   type SurfaceId,
 } from '@tokusya/shared';
 
@@ -26,6 +28,13 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
 export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, onError }: Props) {
   const [surface, setSurface] = useState<SurfaceId>(design.decals[0]?.surface ?? 'hood');
   const [showGrid, setShowGrid] = useState(true);
+  const [mode, setMode] = useState<'select' | 'brush' | 'eraser'>('select');
+  const [color, setColor] = useState('#ff4fa3');
+  const [brushSize, setBrushSize] = useState(0.02);
+  const [brushOpacity, setBrushOpacity] = useState(1);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef<Array<[number, number]> | null>(null);
+  const [redoStack, setRedoStack] = useState<Stroke[]>([]);
   const hostRef = useRef<HTMLDivElement>(null);
   const vehicle = getVehicle(design.vehicleId);
   const spec = vehicle.surfaces[surface];
@@ -41,6 +50,55 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
     [design.anchors, surface],
   );
 
+  const paintLayers = design.paintLayers ?? [];
+  const layer: PaintLayer | undefined = paintLayers.find((l) => l.surface === surface);
+  const strokes = layer?.strokes ?? [];
+
+  /** 把已提交的笔画重绘到覆盖层 */
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const host = hostRef.current;
+    if (!canvas || !host) return;
+    const rect = host.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(rect.width * dpr));
+    const h = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const paintStroke = (stroke: Stroke) => {
+      if (stroke.points.length < 1) return;
+      ctx.globalCompositeOperation = stroke.tool === 'eraser' ? 'destination-out' : 'source-over';
+      ctx.strokeStyle = stroke.color;
+      ctx.globalAlpha = stroke.opacity;
+      ctx.lineWidth = Math.max(1, stroke.width * w);
+      ctx.beginPath();
+      stroke.points.forEach(([px, py], index) => {
+        const x = px * w;
+        const y = py * h;
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      if (stroke.points.length === 1) {
+        const [px, py] = stroke.points[0];
+        ctx.lineTo(px * w + 0.01, py * h);
+      }
+      ctx.stroke();
+    };
+
+    strokes.forEach(paintStroke);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }, [strokes, surface, widthMm, heightMm]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -52,6 +110,116 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, onPatch, design.decals, selectedDecal, onSelect]);
+
+  const normPoint = (event: React.PointerEvent): [number, number] => {
+    const rect = hostRef.current?.getBoundingClientRect();
+    if (!rect) return [0, 0];
+    return [
+      clamp((event.clientX - rect.left) / rect.width, 0, 1),
+      clamp((event.clientY - rect.top) / rect.height, 0, 1),
+    ];
+  };
+
+  const paintSegment = (from: [number, number], to: [number, number]) => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.globalCompositeOperation = mode === 'eraser' ? 'destination-out' : 'source-over';
+    ctx.globalAlpha = brushOpacity;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1, brushSize * w);
+    ctx.beginPath();
+    ctx.moveTo(from[0] * w, from[1] * h);
+    ctx.lineTo(to[0] * w + 0.01, to[1] * h);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  };
+
+  const startPaint = (event: React.PointerEvent) => {
+    if (mode === 'select') return;
+    event.stopPropagation();
+    try {
+      (event.currentTarget as HTMLCanvasElement).setPointerCapture(event.pointerId);
+    } catch {
+      /* 合成事件没有真实 pointer，忽略 */
+    }
+    const point = normPoint(event);
+    drawing.current = [point];
+    paintSegment(point, point);
+  };
+
+  const movePaint = (event: React.PointerEvent) => {
+    const points = drawing.current;
+    if (!points) return;
+    const point = normPoint(event);
+    const prev = points[points.length - 1];
+    points.push(point);
+    paintSegment(prev, point);
+  };
+
+  const endPaint = () => {
+    const points = drawing.current;
+    drawing.current = null;
+    if (!points || !points.length) return;
+    const stroke: Stroke = {
+      id: `str_${Math.random().toString(36).slice(2, 10)}`,
+      tool: mode === 'eraser' ? 'eraser' : 'brush',
+      color,
+      width: brushSize,
+      opacity: brushOpacity,
+      points,
+    };
+    const existing = paintLayers.find((l) => l.surface === surface);
+    const nextLayer: PaintLayer = existing
+      ? { ...existing, strokes: [...existing.strokes, stroke] }
+      : {
+          id: `lyr_${Math.random().toString(36).slice(2, 10)}`,
+          surface,
+          visible: true,
+          opacity: 1,
+          strokes: [stroke],
+        };
+    onPatch({ paintLayers: [...paintLayers.filter((l) => l.surface !== surface), nextLayer] });
+    setRedoStack([]);
+  };
+
+  const undoStroke = () => {
+    if (!layer || !layer.strokes.length) return;
+    const removed = layer.strokes[layer.strokes.length - 1];
+    onPatch({
+      paintLayers: paintLayers.map((l) =>
+        l.surface === surface ? { ...l, strokes: l.strokes.slice(0, -1) } : l,
+      ),
+    });
+    setRedoStack((stack) => [...stack, removed]);
+  };
+
+  const redoStroke = () => {
+    if (!redoStack.length) return;
+    const stroke = redoStack[redoStack.length - 1];
+    setRedoStack((stack) => stack.slice(0, -1));
+    const existing = paintLayers.find((l) => l.surface === surface);
+    const nextLayer: PaintLayer = existing
+      ? { ...existing, strokes: [...existing.strokes, stroke] }
+      : {
+          id: `lyr_${Math.random().toString(36).slice(2, 10)}`,
+          surface,
+          visible: true,
+          opacity: 1,
+          strokes: [stroke],
+        };
+    onPatch({ paintLayers: [...paintLayers.filter((l) => l.surface !== surface), nextLayer] });
+  };
+
+  const clearStrokes = () => {
+    onPatch({ paintLayers: paintLayers.filter((l) => l.surface !== surface) });
+    setRedoStack([]);
+  };
 
   const updateDecal = (id: string, patch: Partial<Decal>) =>
     onPatch({ decals: design.decals.map((d) => (d.id === id ? { ...d, ...patch } : d)) });
@@ -146,6 +314,52 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
           </span>
         </div>
 
+        <div className="flat-tools">
+          <button className={mode === 'select' ? 'active' : ''} onClick={() => setMode('select')}>
+            选择
+          </button>
+          <button className={mode === 'brush' ? 'active' : ''} onClick={() => setMode('brush')}>
+            ✎ 画笔
+          </button>
+          <button className={mode === 'eraser' ? 'active' : ''} onClick={() => setMode('eraser')}>
+            ⌫ 橡皮
+          </button>
+          <input type="color" value={color} onChange={(e) => setColor(e.target.value)} title="颜色" />
+          <label>
+            粗细
+            <input
+              type="range"
+              min={0.004}
+              max={0.08}
+              step={0.002}
+              value={brushSize}
+              onChange={(e) => setBrushSize(Number(e.target.value))}
+            />
+            <span className="mono">{(brushSize * widthMm).toFixed(0)}mm</span>
+          </label>
+          <label>
+            透明度
+            <input
+              type="range"
+              min={0.1}
+              max={1}
+              step={0.05}
+              value={brushOpacity}
+              onChange={(e) => setBrushOpacity(Number(e.target.value))}
+            />
+          </label>
+          <div className="spacer" />
+          <button onClick={undoStroke} disabled={!strokes.length}>
+            撤销
+          </button>
+          <button onClick={redoStroke} disabled={!redoStack.length}>
+            重做
+          </button>
+          <button onClick={clearStrokes} disabled={!strokes.length}>
+            清空
+          </button>
+        </div>
+
         <div className="modal-body">
           <div className="flat-wrap">
             <div
@@ -189,8 +403,12 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
                     height: `${decal.height * 100}%`,
                     transform: `translate(-50%, -50%) rotate(${-decal.rotation}deg)`,
                     opacity: decal.opacity,
+                    pointerEvents: mode === 'select' ? 'auto' : 'none',
                   }}
-                  onPointerDown={(e) => startDrag(e, decal)}
+                  onPointerDown={(e) => {
+                    if (mode !== 'select') return;
+                    startDrag(e, decal);
+                  }}
                   onWheel={(e) => {
                     e.preventDefault();
                     const next = clamp(decal.width * (e.deltaY > 0 ? 0.94 : 1.06), 0.05, 1.4);
@@ -208,11 +426,23 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
                   )}
                 </div>
               ))}
+              <canvas
+                ref={canvasRef}
+                className="flat-paint"
+                style={{
+                  pointerEvents: mode === 'select' ? 'none' : 'auto',
+                  cursor: mode === 'select' ? 'default' : 'crosshair',
+                }}
+                onPointerDown={startPaint}
+                onPointerMove={movePaint}
+                onPointerUp={endPaint}
+                onPointerLeave={endPaint}
+              />
             </div>
           </div>
 
-          <div className="flat-hint">
-            拖动移动 · 滚轮缩放 · 右下角手柄等比缩放 · Delete 删除 · 所有改动与 3D 实时同步
+      <div className="flat-hint">
+            选择模式：拖动移动 · 滚轮缩放 · 手柄等比 · Delete 删除　｜　画笔模式：直接按住涂抹，笔画随设计稿保存
           </div>
         </div>
 

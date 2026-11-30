@@ -422,6 +422,37 @@ function tileFrame(paperKey: string) {
   };
 }
 
+/** 面内绘制层 → SVG（笔画矢量输出，橡皮用 mask 挖空） */
+function paintLayerMarkup(design: DesignDoc, surface: SurfaceId, contentW: number, contentH: number): string {
+  const layer = design.paintLayers?.find((l) => l.surface === surface);
+  if (!layer || !layer.visible || !layer.strokes.length) return '';
+  const brushes = layer.strokes.filter((s) => s.tool === 'brush');
+  if (!brushes.length) return '';
+
+  const toPoints = (points: Array<[number, number]>) =>
+    points.map(([x, y]) => `${(x * contentW).toFixed(2)},${(y * contentH).toFixed(2)}`).join(' ');
+
+  const brushPaths = brushes
+    .map(
+      (stroke) =>
+        `<polyline points="${toPoints(stroke.points)}" fill="none" stroke="${stroke.color}" stroke-width="${(stroke.width * contentW).toFixed(2)}" stroke-opacity="${stroke.opacity}" stroke-linecap="round" stroke-linejoin="round"/>`,
+    )
+    .join('');
+
+  const erasers = layer.strokes.filter((s) => s.tool === 'eraser');
+  if (!erasers.length) return `<g opacity="${layer.opacity}">${brushPaths}</g>`;
+
+  const maskId = `paint-mask-${surface}`;
+  const eraserPaths = erasers
+    .map(
+      (stroke) =>
+        `<polyline points="${toPoints(stroke.points)}" fill="none" stroke="#000" stroke-width="${(stroke.width * contentW).toFixed(2)}" stroke-linecap="round"/>`,
+    )
+    .join('');
+  return `<mask id="${maskId}"><rect x="0" y="0" width="${contentW}" height="${contentH}" fill="#fff"/>${eraserPaths}</mask>
+    <g mask="url(#${maskId})" opacity="${layer.opacity}">${brushPaths}</g>`;
+}
+
 function markerCross(x: number, y: number, arm: number, color = '#111318') {
   return `<g>
     <circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${arm * 0.55}" fill="none" stroke="${color}" stroke-width="0.35"/>
@@ -545,6 +576,7 @@ async function renderTileSvg(
       <g clip-path="url(#${clipId})">
         <g transform="translate(${(artX - tile.x0).toFixed(2)} ${(artY - tile.y0).toFixed(2)})">
           <rect x="0" y="0" width="${realW}" height="${realH}" fill="${design.paint.color}"/>
+          ${paintLayerMarkup(design, surface, contentW, contentH)}
           ${decalMarkup.join('\n')}
           ${anchorMarkup}
         </g>

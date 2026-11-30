@@ -197,6 +197,27 @@ export const wrapSchema = z.object({
 });
 export type Wrap = z.infer<typeof wrapSchema>;
 
+/** 面内绘制笔画：坐标是面内归一化值（0..1，y 向下），与贴花共用同一套面空间 */
+export const strokeSchema = z.object({
+  id: z.string(),
+  tool: z.enum(['brush', 'eraser']),
+  color: z.string(),
+  /** 笔宽，占面宽的比例 */
+  width: z.number().min(0.001).max(0.4),
+  opacity: z.number().min(0.05).max(1).default(1),
+  points: z.array(z.tuple([z.number(), z.number()])).min(1),
+});
+export type Stroke = z.infer<typeof strokeSchema>;
+
+export const paintLayerSchema = z.object({
+  id: z.string(),
+  surface: surfaceIdSchema,
+  visible: z.boolean().default(true),
+  opacity: z.number().min(0).max(1).default(1),
+  strokes: z.array(strokeSchema).default([]),
+});
+export type PaintLayer = z.infer<typeof paintLayerSchema>;
+
 export const designInputSchema = z.object({
   name: z.string().min(1).max(60),
   vehicleId: z.string(),
@@ -210,6 +231,8 @@ export const designInputSchema = z.object({
   surfaceSizes: z
     .record(z.object({ widthMm: z.number().min(50).max(8000), heightMm: z.number().min(50).max(8000) }))
     .default({}),
+  /** 面内绘制层（P1：每面一层） */
+  paintLayers: z.array(paintLayerSchema).default([]),
 });
 
 export const designSchema = designInputSchema.extend({

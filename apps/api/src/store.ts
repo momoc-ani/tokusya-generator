@@ -56,17 +56,43 @@ function writeJson(file: string, data: unknown) {
 
 /* ---------------------------------- 设计稿 --------------------------------- */
 
+/** 老设计稿补齐新增字段，避免前端读到 undefined */
+function normalizeDesign(doc: DesignDoc): DesignDoc {
+  return {
+    ...doc,
+    anchors: doc.anchors ?? [],
+    paintLayers: doc.paintLayers ?? [],
+    surfaceSizes: doc.surfaceSizes ?? {},
+    wrap: doc.wrap ?? {
+      enabled: false,
+      url: '',
+      scale: 1.1,
+      offsetX: 0,
+      offsetY: 0,
+      rotation: 0,
+      opacity: 0.94,
+    },
+    print: {
+      ...doc.print,
+      bleedMm: doc.print?.bleedMm ?? 10,
+      materialStretchPct: doc.print?.materialStretchPct ?? 0,
+    },
+  } as DesignDoc;
+}
+
 export function listDesigns(): DesignDoc[] {
   return fs
     .readdirSync(DESIGN_DIR)
     .filter((f) => f.endsWith('.json'))
     .map((f) => readJson<DesignDoc | null>(path.join(DESIGN_DIR, f), null))
     .filter((d): d is DesignDoc => !!d)
+    .map(normalizeDesign)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export function getDesign(id: string): DesignDoc | undefined {
-  return readJson<DesignDoc | undefined>(path.join(DESIGN_DIR, `${id}.json`), undefined);
+  const doc = readJson<DesignDoc | undefined>(path.join(DESIGN_DIR, `${id}.json`), undefined);
+  return doc ? normalizeDesign(doc) : undefined;
 }
 
 export function persistDesign(doc: DesignDoc): DesignDoc {
