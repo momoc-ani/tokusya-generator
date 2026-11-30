@@ -7,7 +7,7 @@ interface Props {
   providers: Provider[];
   onClose: () => void;
   onRefresh: () => Promise<void>;
-  onApply: (asset: MediaAsset, surface: SurfaceId) => void;
+  onApply: (asset: MediaAsset, surface: SurfaceId, full?: boolean) => void;
   onError: (message: string) => void;
 }
 
@@ -15,6 +15,7 @@ const SURFACES: SurfaceId[] = ['hood', 'roof', 'left', 'right', 'front', 'rear']
 
 export function MediaModal({ media, providers, onClose, onRefresh, onApply, onError }: Props) {
   const [surface, setSurface] = useState<SurfaceId>('hood');
+  const [fullBleed, setFullBleed] = useState(true);
   const [url, setUrl] = useState('');
   const [prompt, setPrompt] = useState('');
   const [providerId, setProviderId] = useState(
@@ -66,6 +67,15 @@ export function MediaModal({ media, providers, onClose, onRefresh, onApply, onEr
                 </option>
               ))}
             </select>
+            <label className="text-btn" style={{ cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={fullBleed}
+                onChange={(e) => setFullBleed(e.target.checked)}
+                style={{ marginRight: 4 }}
+              />
+              满幅
+            </label>
           </div>
           <button className="icon-btn" onClick={onClose} style={{ fontSize: 16 }}>
             ✕
@@ -161,7 +171,7 @@ export function MediaModal({ media, providers, onClose, onRefresh, onApply, onEr
 
           <div className="media-grid">
             {media.map((asset) => (
-              <div key={asset.id} className="media-card" onClick={() => onApply(asset, surface)}>
+              <div key={asset.id} className="media-card" onClick={() => onApply(asset, surface, fullBleed)}>
                 <img src={asset.url} alt={asset.name} loading="lazy" />
                 <div className="media-meta">
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

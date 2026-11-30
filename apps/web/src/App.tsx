@@ -130,7 +130,7 @@ export default function App() {
     [design, setDesign],
   );
 
-  const applyMedia = async (asset: MediaAsset, surface: SurfaceId) => {
+  const applyMedia = async (asset: MediaAsset, surface: SurfaceId, full = false) => {
     if (!design) return;
     const decal = {
       id: `dec_${Math.random().toString(36).slice(2, 10)}`,
@@ -139,8 +139,8 @@ export default function App() {
       surface,
       u: 0,
       v: 0,
-      width: 0.5,
-      height: 0.5,
+      width: full ? 1 : 0.5,
+      height: full ? 1 : 0.5,
       rotation: 0,
       opacity: 1,
       blend: 'normal' as const,
@@ -151,7 +151,7 @@ export default function App() {
     setDesign({ ...design, decals: [...design.decals, decal] });
     setSelectedDecal(decal.id);
     setModal(null);
-    notify(`已贴到${SURFACE_LABELS[surface]}：${asset.name}`);
+    notify(`已贴到${SURFACE_LABELS[surface]}：${asset.name}${full ? '（满幅）' : ''}`);
   };
 
   const generateAnchors = async () => {

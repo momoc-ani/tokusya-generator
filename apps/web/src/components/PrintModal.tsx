@@ -346,6 +346,14 @@ export function PrintModal({ design, studio, onDesign, onClose, onError }: Props
               <div className="notice">
                 每个语义面按正交视角渲染成 1:1 平面图（当前 40dpi，用于核对与示意）。点图片另存；打印店只收栅格图时可直接给这份。
               </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+                <a className="ghost-btn" href="https://patchyimageeditor.com" target="_blank" rel="noreferrer">
+                  在 Patchy 中精修（新标签）
+                </a>
+                <span style={{ fontSize: 11, color: 'var(--text-3)' }}>
+                  把上面这张烘焙图拖进 Patchy 编辑 → 导出 PNG → 回到「素材中心」勾「满幅」贴回本面
+                </span>
+              </div>
               <div className="media-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))' }}>
                 {bakes.map((bake) => (
                   <a
