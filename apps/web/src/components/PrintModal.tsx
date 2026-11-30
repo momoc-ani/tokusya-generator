@@ -21,6 +21,8 @@ interface Props {
 export function PrintModal({ design, onDesign, onClose, onError }: Props) {
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [manifest, setManifest] = useState<PrintManifest | null>(null);
+  const [tiled, setTiled] = useState<Awaited<ReturnType<typeof api.printTiles>> | null>(null);
+  const [tilePaper, setTilePaper] = useState<'A3' | 'A2' | 'A1' | 'A0'>('A1');
   const [busy, setBusy] = useState(false);
   const [measured, setMeasured] = useState<Record<string, string>>({});
   const [result, setResult] = useState<string>('');
@@ -46,6 +48,18 @@ export function PrintModal({ design, onDesign, onClose, onError }: Props) {
       setManifest(data);
       onDesign({ ...design, print: { ...design.print, lastCode: data.code } });
       await refresh();
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportTiles = async () => {
+    setBusy(true);
+    try {
+      const data = await api.printTiles(design.id, tilePaper);
+      setTiled(data);
     } catch (err) {
       onError((err as Error).message);
     } finally {
@@ -85,8 +99,22 @@ export function PrintModal({ design, onDesign, onClose, onError }: Props) {
             <span className="pill ok">已校验 ×{design.print.scaleFactor.toFixed(4)}</span>
           )}
           <div className="spacer" />
+          <select
+            value={tilePaper}
+            onChange={(e) => setTilePaper(e.target.value as 'A3' | 'A2' | 'A1' | 'A0')}
+            style={{ padding: '6px 8px' }}
+            title="分块纸张"
+          >
+            <option value="A3">A3 分块</option>
+            <option value="A2">A2 分块</option>
+            <option value="A1">A1 分块</option>
+            <option value="A0">A0 分块</option>
+          </select>
+          <button className="ghost-btn" onClick={() => void exportTiles()} disabled={busy}>
+            1:1 分块
+          </button>
           <button className="primary-btn" onClick={() => void exportSheets()} disabled={busy}>
-            {busy ? <span className="spin" /> : '导出打印模板'}
+            {busy ? <span className="spin" /> : '导出缩放模板'}
           </button>
           <button className="icon-btn" onClick={onClose} style={{ fontSize: 16 }}>
             ✕
@@ -137,6 +165,42 @@ export function PrintModal({ design, onDesign, onClose, onError }: Props) {
           ))}
 
           {result && <div className="notice" style={{ borderColor: 'var(--cyan)', color: '#bfefff' }}>{result}</div>}
+
+          {tiled && (
+            <div style={{ marginTop: 16 }}>
+              <div className="section-title">
+                1:1 分块打印包 <b>{tiled.code}</b>
+              </div>
+              <div className="notice">
+                按 100% 逐页打印后，按 <b>R行 C列</b> 拼接，相邻页保留 {tiled.surfaces[0]?.overlapMm ?? 15}mm 重叠；
+                每页四角有对位十字，蓝色十字为定位锚点，A–B 间距仍用于比例校验。
+              </div>
+              {tiled.warnings.map((w) => (
+                <div key={w} className="notice">
+                  {w}
+                </div>
+              ))}
+
+              {tiled.surfaces.map((sheet) => (
+                <div key={sheet.surface} className="tile-block">
+                  <div className="tile-head">
+                    <b>{sheet.surfaceLabel}</b>
+                    <span>
+                      {sheet.realWidthMm} × {sheet.realHeightMm} mm · {sheet.cols}×{sheet.rows} 页 · 单页{' '}
+                      {sheet.tileWidthMm}×{sheet.tileHeightMm} mm
+                    </span>
+                  </div>
+                  <div className="tile-grid">
+                    {sheet.tiles.map((tile) => (
+                      <a key={tile.code} className="tile-link" href={tile.url} target="_blank" rel="noreferrer">
+                        R{tile.row + 1}C{tile.col + 1}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {manifest && (
             <div style={{ marginTop: 14 }}>

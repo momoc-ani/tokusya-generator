@@ -81,6 +81,25 @@ export const api = {
   printPreview: (id: string) =>
     request<{ print: DesignDoc['print']; preview: unknown[]; anchors: Anchor[] }>(`/api/designs/${id}/print`),
   printSheets: (id: string) => request<PrintManifest>(`/api/designs/${id}/print/sheets`, { method: 'POST' }),
+  printTiles: (id: string, paper = 'A1') =>
+    request<{
+      code: string;
+      scale: '1:1';
+      paper: string;
+      warnings: string[];
+      surfaces: Array<{
+        surface: string;
+        surfaceLabel: string;
+        realWidthMm: number;
+        realHeightMm: number;
+        cols: number;
+        rows: number;
+        tileWidthMm: number;
+        tileHeightMm: number;
+        overlapMm: number;
+        tiles: Array<{ row: number; col: number; url: string; code: string; x0: number; y0: number }>;
+      }>;
+    }>(`/api/designs/${id}/print/tiles`, { method: 'POST', body: JSON.stringify({ paper }) }),
   verifyPrint: (id: string, body: { surface: SurfaceId; measuredMm: number; code?: string }) =>
     request<{ print: DesignDoc['print']; expectedMm: number; deltaPct: number; scaleFactor: number }>(
       `/api/designs/${id}/print/verify`,

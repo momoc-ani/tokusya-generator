@@ -55,7 +55,7 @@ import { generateWithProvider, importFromUrl, probeProvider } from './media/adap
 import { listAdapters, CUSTOM_PROVIDER_DIR, invalidateAdapterCache } from './media/registry';
 import { validateProviderFile } from './media/validate';
 import { buildIntegrationPrompt } from './media/contract-prompt';
-import { computeSheetFrame, exportPrintSheets, printFileDir } from './media/print';
+import { computeSheetFrame, exportPrintSheets, exportTiledSheets, printFileDir } from './media/print';
 import { runChat } from './ai/engine';
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -283,6 +283,33 @@ app.post('/api/designs/:id/print/sheets', async (req, reply) => {
   }
   const manifest = await exportPrintSheets(withAnchors, getVehicle(withAnchors.vehicleId));
   persistDesign({ ...withAnchors, print: { ...withAnchors.print, lastCode: manifest.code } });
+  return manifest;
+});
+
+/** 1:1 分块打印包：按页出图，带拼版号、接缝重叠与对位标记 */
+app.post('/api/designs/:id/print/tiles', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+
+  const surfaces = Array.from(new Set(design.decals.filter((d) => d.visible).map((d) => d.surface)));
+  let withAnchors = design;
+  if (surfaces.some((s) => !design.anchors.some((a) => a.surface === s))) {
+    withAnchors = {
+      ...design,
+      anchors: [
+        ...design.anchors,
+        ...surfaces
+          .filter((s) => !design.anchors.some((a) => a.surface === s))
+          .flatMap((s) => defaultAnchorsForSurface(s)),
+      ],
+    };
+    persistDesign(withAnchors);
+  }
+
+  const body = (req.body ?? {}) as { paper?: string };
+  const paper = ['A3', 'A2', 'A1', 'A0'].includes(body.paper ?? '') ? (body.paper as string) : 'A1';
+  const manifest = await exportTiledSheets(withAnchors, getVehicle(withAnchors.vehicleId), paper);
   return manifest;
 });
 

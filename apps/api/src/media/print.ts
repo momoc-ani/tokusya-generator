@@ -14,6 +14,12 @@ import { DATA_DIR, MEDIA_DIR, newId } from '../store';
 const PRINT_DIR = path.join(DATA_DIR, 'prints');
 
 const PAPER_MM: Record<string, { w: number; h: number }> = {
+  'A0-landscape': { w: 1189, h: 841 },
+  'A0-portrait': { w: 841, h: 1189 },
+  'A1-landscape': { w: 841, h: 594 },
+  'A1-portrait': { w: 594, h: 841 },
+  'A2-landscape': { w: 594, h: 420 },
+  'A2-portrait': { w: 420, h: 594 },
   'A3-landscape': { w: 420, h: 297 },
   'A3-portrait': { w: 297, h: 420 },
   'A4-landscape': { w: 297, h: 210 },
@@ -341,4 +347,283 @@ export async function exportPrintSheets(design: DesignDoc, vehicle: VehicleSpec)
 export function printFileDir() {
   fs.mkdirSync(PRINT_DIR, { recursive: true });
   return PRINT_DIR;
+}
+/* ------------------------------ 1:1 分块打印 ------------------------------ */
+
+export interface TileSpec {
+  row: number;
+  col: number;
+  /** 该瓦片在面上的起始坐标（毫米，左上原点） */
+  x0: number;
+  y0: number;
+  width: number;
+  height: number;
+  url: string;
+  code: string;
+}
+
+export interface TiledSurface {
+  surface: SurfaceId;
+  surfaceLabel: string;
+  realWidthMm: number;
+  realHeightMm: number;
+  cols: number;
+  rows: number;
+  tileWidthMm: number;
+  tileHeightMm: number;
+  overlapMm: number;
+  tiles: TileSpec[];
+}
+
+export interface TiledManifest {
+  code: string;
+  designId: string;
+  designName: string;
+  vehicleName: string;
+  paper: string;
+  scale: '1:1';
+  surfaces: TiledSurface[];
+  warnings: string[];
+}
+
+const TILE_OVERLAP = 15;
+const TILE_MARGIN = 14;
+const TILE_HEADER = 16;
+const TILE_FOOTER = 14;
+
+/** 分块纸张可单独选择：大幅面设备常用 A1/A0 */
+function tileFrame(paperKey: string) {
+  const sheet = PAPER_MM[`${paperKey}-landscape`] ?? PAPER_MM['A1-landscape'];
+  return {
+    paperW: sheet.w,
+    paperH: sheet.h,
+    tileW: sheet.w - TILE_MARGIN * 2 - 6,
+    tileH: sheet.h - TILE_HEADER - TILE_FOOTER - 24,
+  };
+}
+
+function markerCross(x: number, y: number, arm: number, color = '#111318') {
+  return `<g>
+    <circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${arm * 0.55}" fill="none" stroke="${color}" stroke-width="0.35"/>
+    <line x1="${(x - arm).toFixed(2)}" y1="${y.toFixed(2)}" x2="${(x + arm).toFixed(2)}" y2="${y.toFixed(2)}" stroke="${color}" stroke-width="0.35"/>
+    <line x1="${x.toFixed(2)}" y1="${(y - arm).toFixed(2)}" x2="${x.toFixed(2)}" y2="${(y + arm).toFixed(2)}" stroke="${color}" stroke-width="0.35"/>
+  </g>`;
+}
+
+async function renderTileSvg(
+  design: DesignDoc,
+  vehicle: VehicleSpec,
+  surface: SurfaceId,
+  tile: { row: number; col: number; x0: number; y0: number; width: number; height: number },
+  meta: { code: string; cols: number; rows: number; realW: number; realH: number; paperW: number; paperH: number },
+): Promise<string> {
+  const spec = vehicle.surfaces[surface];
+  const realW = spec.extent[0] * 1000;
+  const realH = spec.extent[1] * 1000;
+  const decals = design.decals.filter((d) => d.surface === surface && d.visible);
+  const anchors = design.anchors.filter((a) => a.surface === surface);
+
+  const artX = (meta.paperW - tile.width) / 2;
+  const artY = TILE_HEADER + 8 + (meta.paperH - TILE_HEADER - 8 - TILE_FOOTER - tile.height) / 2;
+  const code = `${meta.code}-${surface.toUpperCase()}-R${tile.row + 1}C${tile.col + 1}`;
+
+  const decalMarkup: string[] = [];
+  for (const decal of decals) {
+    const data = await embedImage(decal.url);
+    const w = decal.width * realW;
+    const h = decal.height * realH;
+    const cx = realW / 2 + decal.u * realW;
+    const cy = realH / 2 - decal.v * realH;
+    if (!data) continue;
+    decalMarkup.push(
+      `<g transform="rotate(${(-decal.rotation).toFixed(2)} ${cx.toFixed(2)} ${cy.toFixed(2)})" opacity="${decal.opacity}">
+         <image x="${(cx - w / 2).toFixed(2)}" y="${(cy - h / 2).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}"
+           preserveAspectRatio="none" href="${data}" xlink:href="${data}"/>
+       </g>`,
+    );
+  }
+
+  const anchorMarkup = anchors
+    .map((a) => {
+      const x = realW / 2 + a.u * realW;
+      const y = realH / 2 - a.v * realH;
+      return `<g transform="translate(0 0)">
+        ${markerCross(x, y, 9, '#0b64d0')}
+        <text x="${(x + 11).toFixed(2)}" y="${(y - 8).toFixed(2)}" font-size="7" font-weight="700" fill="#0b64d0">${esc(a.label)}</text>
+      </g>`;
+    })
+    .join('');
+
+  // 页内定位十字（瓦片四角）
+  const cornerMarks = [
+    [artX, artY],
+    [artX + tile.width, artY],
+    [artX, artY + tile.height],
+    [artX + tile.width, artY + tile.height],
+  ]
+    .map(([x, y]) => markerCross(x, y, 6))
+    .join('');
+
+  const seam = (x: number, side: 'left' | 'right') =>
+    `<g>
+      <line x1="${x.toFixed(2)}" y1="${artY}" x2="${x.toFixed(2)}" y2="${(artY + tile.height).toFixed(2)}"
+        stroke="#c0392b" stroke-width="0.35" stroke-dasharray="4 2"/>
+      <text x="${(side === 'left' ? x + 2 : x - 2).toFixed(2)}" y="${(artY + 12).toFixed(2)}" font-size="5.5"
+        fill="#c0392b" text-anchor="${side === 'left' ? 'start' : 'end'}">重叠 ${TILE_OVERLAP}mm</text>
+    </g>`;
+
+  const ruler =
+    tile.row === 0 && tile.col === 0
+      ? (() => {
+          const y = artY + tile.height + 8;
+          const ticks: string[] = [];
+          for (let mm = 0; mm <= 100; mm += 10) {
+            const x = artX + mm;
+            ticks.push(
+              `<line x1="${x}" y1="${y}" x2="${x}" y2="${y - (mm % 50 === 0 ? 4 : 2.2)}" stroke="#111318" stroke-width="0.3"/>`,
+            );
+            if (mm % 50 === 0)
+              ticks.push(
+                `<text x="${x}" y="${y - 5.4}" font-size="3.4" fill="#4a5058" text-anchor="middle">${mm}</text>`,
+              );
+          }
+          return `<g>${ticks.join('')}<text x="${artX + 104}" y="${y - 3}" font-size="3.4" fill="#4a5058">100mm 校验标尺</text></g>`;
+        })()
+      : '';
+
+  const clipId = `tileclip-${surface}-${tile.row}-${tile.col}`;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+    width="${meta.paperW}mm" height="${meta.paperH}mm" viewBox="0 0 ${meta.paperW} ${meta.paperH}">
+    <defs><clipPath id="${clipId}"><rect x="${artX}" y="${artY}" width="${tile.width}" height="${tile.height}"/></clipPath></defs>
+    <rect width="${meta.paperW}" height="${meta.paperH}" fill="#ffffff"/>
+    <g font-family="${FONT}">
+      <text x="${TILE_MARGIN}" y="${TILE_HEADER - 2}" font-size="6.5" font-weight="700" fill="#111318">
+        ${esc(vehicle.name)} · ${esc(SURFACE_LABELS[surface])} · 1:1 分块 ${tile.row + 1}/${meta.rows} 行 ${tile.col + 1}/${meta.cols} 列
+      </text>
+      <text x="${meta.paperW - TILE_MARGIN}" y="${TILE_HEADER - 2}" font-size="4" fill="#c0392b" text-anchor="end">
+        按 100% 实际大小打印，禁止缩放
+      </text>
+      <text x="${TILE_MARGIN}" y="${TILE_HEADER + 4}" font-size="3.6" fill="#4a5058">
+        面尺寸 ${realW.toFixed(0)} × ${realH.toFixed(0)} mm　底材 ${design.paint.color}${design.wrap?.enabled ? '（整版包覆未拼入，见提示）' : ''}　本页范围 X ${tile.x0.toFixed(0)}–${(tile.x0 + tile.width).toFixed(0)} / Y ${tile.y0.toFixed(0)}–${(tile.y0 + tile.height).toFixed(0)}　校验码 ${code}
+      </text>
+
+      <g clip-path="url(#${clipId})">
+        <g transform="translate(${(artX - tile.x0).toFixed(2)} ${(artY - tile.y0).toFixed(2)})">
+          <rect x="0" y="0" width="${realW}" height="${realH}" fill="${design.paint.color}"/>
+          ${decalMarkup.join('\n')}
+          ${anchorMarkup}
+        </g>
+      </g>
+
+      <rect x="${artX}" y="${artY}" width="${tile.width}" height="${tile.height}" fill="none" stroke="#111318" stroke-width="0.4"/>
+      ${cornerMarks}
+      ${tile.x0 > 0 ? seam(artX, 'left') : ''}
+      ${tile.x0 + tile.width < realW - 0.5 ? seam(artX + tile.width, 'right') : ''}
+      ${ruler}
+
+      <text x="${TILE_MARGIN}" y="${meta.paperH - 6}" font-size="3.2" fill="#4a5058">
+        ${esc(design.name)}　拼版 ${tile.row + 1}-${tile.col + 1} / ${meta.rows}×${meta.cols}　${meta.code}
+      </text>
+      <text x="${meta.paperW - TILE_MARGIN}" y="${meta.paperH - 6}" font-size="3.2" fill="#6b7280" text-anchor="end">
+        ${tile.col + 1 < meta.cols ? '右侧接下一列' : '本行末页'} · ${tile.row + 1 < meta.rows ? '下方接下一行' : '最后一行'}
+      </text>
+    </g>
+  </svg>`;
+}
+
+export async function exportTiledSheets(
+  design: DesignDoc,
+  vehicle: VehicleSpec,
+  paperKey = 'A1',
+): Promise<TiledManifest> {
+  fs.mkdirSync(PRINT_DIR, { recursive: true });
+  const code = `TKT-${newId('').slice(0, 8).toUpperCase()}`;
+  const frame = tileFrame(paperKey);
+  const surfaces = Array.from(new Set(design.decals.filter((d) => d.visible).map((d) => d.surface))) as SurfaceId[];
+  const warnings: string[] = [];
+  const result: TiledSurface[] = [];
+
+  const targets: SurfaceId[] = surfaces.length ? surfaces : ['hood'];
+
+  for (const surface of targets) {
+    const spec = vehicle.surfaces[surface];
+    const realW = spec.extent[0] * 1000;
+    const realH = spec.extent[1] * 1000;
+    const cols = Math.max(1, Math.ceil((realW - TILE_OVERLAP) / (frame.tileW - TILE_OVERLAP)));
+    const rows = Math.max(1, Math.ceil((realH - TILE_OVERLAP) / (frame.tileH - TILE_OVERLAP)));
+
+    if (cols * rows > 16) {
+      warnings.push(
+        `${SURFACE_LABELS[surface]} 在 ${paperKey} 上需要 ${cols}×${rows} 页，建议换更大的分块纸张或改用喷绘。`,
+      );
+    }
+
+    const tiles: TileSpec[] = [];
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const x0 = col * (frame.tileW - TILE_OVERLAP);
+        const y0 = row * (frame.tileH - TILE_OVERLAP);
+        const width = Math.min(frame.tileW, realW - x0);
+        const height = Math.min(frame.tileH, realH - y0);
+        if (width <= 1 || height <= 1) continue;
+
+        const svg = await renderTileSvg(
+          design,
+          vehicle,
+          surface,
+          { row, col, x0, y0, width, height },
+          { code, cols, rows, realW, realH, paperW: frame.paperW, paperH: frame.paperH },
+        );
+        const fileName = `${code}-${surface}-r${row + 1}c${col + 1}.svg`;
+        fs.writeFileSync(path.join(PRINT_DIR, fileName), svg, 'utf8');
+        tiles.push({
+          row,
+          col,
+          x0,
+          y0,
+          width,
+          height,
+          url: `/prints/${fileName}`,
+          code: `${code}-${surface.toUpperCase()}-R${row + 1}C${col + 1}`,
+        });
+      }
+    }
+
+    result.push({
+      surface,
+      surfaceLabel: SURFACE_LABELS[surface],
+      realWidthMm: Math.round(realW),
+      realHeightMm: Math.round(realH),
+      cols,
+      rows,
+      tileWidthMm: Math.round(frame.tileW),
+      tileHeightMm: Math.round(frame.tileH),
+      overlapMm: TILE_OVERLAP,
+      tiles,
+    });
+  }
+
+  if (!surfaces.length) warnings.push('当前没有可见贴花，导出的是空白校验版。');
+  if (design.wrap?.enabled) {
+    warnings.push(
+      '整版包覆是三向投影效果，无法直接展开成 2D 打印；当前分块只含底材色与贴花层。需要整版输出请把它烘焙成每个面的平面图（下一版提供 UV 烘焙）。',
+    );
+  }
+
+  persistTiledCode(design.id, code);
+  return {
+    code,
+    designId: design.id,
+    designName: design.name,
+    vehicleName: vehicle.name,
+    paper: `${frame.paperW} × ${frame.paperH} mm`,
+    scale: '1:1',
+    surfaces: result,
+    warnings,
+  };
+}
+
+function persistTiledCode(_designId: string, _code: string) {
+  /* 预留：把最近一次拼版码写回设计稿，便于溯源 */
 }
