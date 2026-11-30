@@ -174,6 +174,20 @@ export interface PrintManifest {
   warnings: string[];
 }
 
+/** 整车包覆：整版图按世界坐标三向投影铺满车身，用于整版彩绘/拉花 */
+export const wrapSchema = z.object({
+  enabled: z.boolean().default(false),
+  url: z.string().default(''),
+  /** 纹理一格对应的真实尺寸（米），越小图案越密 */
+  scale: z.number().min(0.2).max(4).default(1.1),
+  offsetX: z.number().min(-2).max(2).default(0),
+  offsetY: z.number().min(-2).max(2).default(0),
+  rotation: z.number().min(-180).max(180).default(0),
+  opacity: z.number().min(0).max(1).default(0.94),
+  mediaId: z.string().optional(),
+});
+export type Wrap = z.infer<typeof wrapSchema>;
+
 export const designInputSchema = z.object({
   name: z.string().min(1).max(60),
   vehicleId: z.string(),
@@ -182,6 +196,7 @@ export const designInputSchema = z.object({
   camera: cameraSchema,
   anchors: z.array(anchorSchema).default([]),
   print: printSettingsSchema.default({}),
+  wrap: wrapSchema.default({}),
 });
 
 export const designSchema = designInputSchema.extend({

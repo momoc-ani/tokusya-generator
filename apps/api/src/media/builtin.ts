@@ -158,6 +158,78 @@ function waves() {
   return head() + out.join('') + '</svg>';
 }
 
+
+/** 整版花柄：大朵花 + 叶片，用作整车包覆底纹 */
+function floralLivery() {
+  const rnd = mulberry32(1207);
+  const out: string[] = [];
+  const petalPalette = ['#f3a8c0', '#f7c3d3', '#ffffff', '#e88aa9'];
+  const leafPalette = ['#7f9c88', '#68887a', '#93b09c'];
+
+  const flower = (x: number, y: number, r: number, color: string, rot: number) => {
+    const petals: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const a = rot + (i / 5) * 360;
+      petals.push(
+        `<ellipse cx="0" cy="${(-r * 0.58).toFixed(1)}" rx="${(r * 0.4).toFixed(1)}" ry="${(r * 0.6).toFixed(1)}" fill="${color}" transform="rotate(${a.toFixed(1)})"/>`,
+      );
+    }
+    return `<g transform="translate(${x.toFixed(0)} ${y.toFixed(0)})">${petals.join('')}<circle r="${(r * 0.2).toFixed(1)}" fill="#e8b453"/></g>`;
+  };
+
+  const leafShape = (x: number, y: number, len: number, color: string, rot: number) =>
+    `<g transform="translate(${x.toFixed(0)} ${y.toFixed(0)}) rotate(${rot.toFixed(0)})"><path d="M0 0 C ${len * 0.35} ${-len * 0.34} ${len * 0.72} ${-len * 0.62} ${len} 0 C ${len * 0.72} ${len * 0.44} ${len * 0.35} ${len * 0.34} 0 0 Z" fill="${color}" fill-opacity="0.95"/></g>`;
+
+  const bow = (x: number, y: number, size: number) => `
+    <g transform="translate(${x} ${y})">
+      <path d="M0 0 C ${-size * 0.9} ${-size * 0.55} ${-size * 1.15} ${size * 0.6} 0 ${size * 0.18} Z" fill="#e8739a" fill-opacity="0.92"/>
+      <path d="M0 0 C ${size * 0.9} ${-size * 0.55} ${size * 1.15} ${size * 0.6} 0 ${size * 0.18} Z" fill="#e8739a" fill-opacity="0.92"/>
+      <circle r="${(size * 0.17).toFixed(1)}" fill="#c9567c"/>
+      <path d="M0 ${size * 0.16} C ${-size * 0.1} ${size * 0.75} ${-size * 0.5} ${size * 0.95} ${-size * 0.62} ${size * 1.25}" stroke="#e8739a" stroke-width="${(size * 0.14).toFixed(1)}" fill="none" stroke-linecap="round"/>
+      <path d="M0 ${size * 0.16} C ${size * 0.12} ${size * 0.7} ${size * 0.5} ${size * 0.9} ${size * 0.55} ${size * 1.2}" stroke="#e8739a" stroke-width="${(size * 0.14).toFixed(1)}" fill="none" stroke-linecap="round"/>
+    </g>`;
+
+  // 3×3 大花簇，花朵直径约 240~360px，2.4m 一格时接近真实彩绘尺寸
+  for (let gy = 0; gy < 3; gy++) {
+    for (let gx = 0; gx < 3; gx++) {
+      const cx = gx * 400 + 130 + rnd() * 150;
+      const cy = gy * 400 + 130 + rnd() * 150;
+      const base = 100 + rnd() * 55;
+
+      for (let l = 0; l < 6; l++) {
+        out.push(
+          leafShape(
+            cx + (rnd() - 0.5) * 240,
+            cy + (rnd() - 0.5) * 240,
+            base * (0.75 + rnd() * 0.8),
+            leafPalette[Math.floor(rnd() * leafPalette.length)],
+            rnd() * 360,
+          ),
+        );
+      }
+      out.push(flower(cx, cy, base, petalPalette[Math.floor(rnd() * petalPalette.length)], rnd() * 72));
+      for (let f = 0; f < 2; f++) {
+        out.push(
+          flower(
+            cx + (rnd() - 0.5) * 260,
+            cy + (rnd() - 0.5) * 260,
+            base * (0.45 + rnd() * 0.28),
+            petalPalette[Math.floor(rnd() * petalPalette.length)],
+            rnd() * 72,
+          ),
+        );
+      }
+      if (rnd() > 0.62) out.push(bow(cx + (rnd() - 0.5) * 180, cy + (rnd() - 0.5) * 180, 46 + rnd() * 26));
+      for (let d = 0; d < 5; d++) {
+        out.push(
+          `<circle cx="${(cx + (rnd() - 0.5) * 330).toFixed(0)}" cy="${(cy + (rnd() - 0.5) * 330).toFixed(0)}" r="${(2 + rnd() * 3).toFixed(1)}" fill="#ffffff" fill-opacity="${(0.4 + rnd() * 0.4).toFixed(2)}"/>`,
+        );
+      }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048" viewBox="0 0 1200 1200">${out.join('')}</svg>`;
+}
+
 export interface BuiltinPattern {
   id: string;
   name: string;
@@ -175,4 +247,5 @@ export const BUILTIN_PATTERNS: BuiltinPattern[] = [
   { id: 'grid', name: '赛博格网', tags: ['网格', 'retro', '波普'], svg: grid() },
   { id: 'bolt', name: '雷鸣', tags: ['闪电', '黄色', '能量'], svg: bolt() },
   { id: 'waves', name: '青海波', tags: ['和风', '波纹', '青海波'], svg: waves() },
+  { id: 'floral-livery', name: '花柄整版', tags: ['花', '整版', '包覆', 'livery', '花柄', '蝴蝶结'], svg: floralLivery() },
 ];

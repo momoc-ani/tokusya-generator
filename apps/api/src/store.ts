@@ -422,21 +422,21 @@ export function seedIfEmpty() {
   listProviders();
 
   const media = listMedia();
-  if (!media.some((m) => m.source === 'builtin')) {
-    const dir = path.join(MEDIA_DIR, 'builtin');
-    fs.mkdirSync(dir, { recursive: true });
-    for (const pattern of BUILTIN_PATTERNS) {
-      fs.writeFileSync(path.join(dir, `${pattern.id}.svg`), pattern.svg, 'utf8');
-      addMedia({
-        id: `med_builtin_${pattern.id}`,
-        name: pattern.name,
-        url: `/files/builtin/${pattern.id}.svg`,
-        width: 640,
-        height: 640,
-        tags: pattern.tags,
-        source: 'builtin',
-      });
-    }
+  const dir = path.join(MEDIA_DIR, 'builtin');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const pattern of BUILTIN_PATTERNS) {
+    const id = `med_builtin_${pattern.id}`;
+    if (media.some((m) => m.id === id)) continue;
+    fs.writeFileSync(path.join(dir, `${pattern.id}.svg`), pattern.svg, 'utf8');
+    addMedia({
+      id,
+      name: pattern.name,
+      url: `/files/builtin/${pattern.id}.svg`,
+      width: pattern.svg.includes('width="1200"') ? 1200 : 640,
+      height: pattern.svg.includes('height="1200"') ? 1200 : 640,
+      tags: pattern.tags,
+      source: 'builtin',
+    });
   }
 
   if (listDesigns().length === 0) {

@@ -1,4 +1,12 @@
-import { VEHICLES, SURFACE_LABELS, getVehicle, type DesignDoc, type Paint, type SurfaceId } from '@tokusya/shared';
+import {
+  VEHICLES,
+  SURFACE_LABELS,
+  getVehicle,
+  type DesignDoc,
+  type MediaAsset,
+  type Paint,
+  type SurfaceId,
+} from '@tokusya/shared';
 
 const SWATCHES = [
   '#f2b9d0',
@@ -25,6 +33,7 @@ const FINISHES: Array<{ key: string; label: string; patch: Partial<Paint> }> = [
 
 interface Props {
   design: DesignDoc;
+  media: MediaAsset[];
   selectedDecal: string | null;
   onPatch: (patch: Partial<DesignDoc>) => void;
   onSelectDecal: (id: string | null) => void;
@@ -36,6 +45,7 @@ interface Props {
 
 export function LeftPanel({
   design,
+  media,
   selectedDecal,
   onPatch,
   onSelectDecal,
@@ -142,6 +152,79 @@ export function LeftPanel({
             value={paint.clearcoat}
             onChange={(e) => setPaint({ clearcoat: Number(e.target.value) })}
           />
+        </div>
+      </section>
+
+      <section>
+        <div className="section-title">
+          整车包覆 <b>{design.wrap.enabled ? '开' : '关'}</b>
+        </div>
+        <div className="toggle-row">
+          <span>整版铺满车身</span>
+          <input
+            type="checkbox"
+            checked={design.wrap.enabled}
+            onChange={(e) => onPatch({ wrap: { ...design.wrap, enabled: e.target.checked } })}
+          />
+        </div>
+        <select
+          style={{ width: '100%', marginTop: 6 }}
+          value={media.find((m) => design.wrap.url.startsWith(m.url))?.url ?? design.wrap.url}
+          onChange={(e) => {
+            const url = e.target.value;
+            const asset = media.find((m) => m.url === url);
+            onPatch({ wrap: { ...design.wrap, url, enabled: !!url, mediaId: asset?.id } });
+          }}
+        >
+          <option value="">选择包覆图案…</option>
+          {media.map((m) => (
+            <option key={m.id} value={m.url}>
+              {m.name}
+              {m.source === 'builtin' ? ' · 内置' : ''}
+            </option>
+          ))}
+        </select>
+        <div className="field">
+          <label>
+            图案密度 <span>{design.wrap.scale.toFixed(2)} m</span>
+          </label>
+          <input
+            type="range"
+            min={0.3}
+            max={3}
+            step={0.05}
+            value={design.wrap.scale}
+            onChange={(e) => onPatch({ wrap: { ...design.wrap, scale: Number(e.target.value) } })}
+          />
+        </div>
+        <div className="field">
+          <label>
+            旋转 <span>{Math.round(design.wrap.rotation)}°</span>
+          </label>
+          <input
+            type="range"
+            min={-180}
+            max={180}
+            step={1}
+            value={design.wrap.rotation}
+            onChange={(e) => onPatch({ wrap: { ...design.wrap, rotation: Number(e.target.value) } })}
+          />
+        </div>
+        <div className="field">
+          <label>
+            覆盖强度 <span>{Math.round(design.wrap.opacity * 100)}%</span>
+          </label>
+          <input
+            type="range"
+            min={0.1}
+            max={1}
+            step={0.01}
+            value={design.wrap.opacity}
+            onChange={(e) => onPatch({ wrap: { ...design.wrap, opacity: Number(e.target.value) } })}
+          />
+        </div>
+        <div style={{ marginTop: 6, fontSize: 11, color: 'var(--text-3)', lineHeight: 1.6 }}>
+          包覆是整版纹理（世界坐标三向投影），贴花是局部图案；两者可叠加，包覆做底、贴花做点缀。
         </div>
       </section>
 

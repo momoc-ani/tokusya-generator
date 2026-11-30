@@ -52,6 +52,7 @@ export function Stage({ design, onStudio, onCameraChange, showAnchors, showGrid 
         if (cancelled) return;
         loadedVehicle.current = design.vehicleId;
         studio.setPaint(design.paint);
+        studio.applyWrap(design.wrap);
         studio.applyAnchors(design.anchors);
         studio.applyDecals(design.decals);
         studio.setCamera(design.camera);
@@ -73,6 +74,10 @@ export function Stage({ design, onStudio, onCameraChange, showAnchors, showGrid 
   useEffect(() => {
     studio?.setPaint(design.paint);
   }, [studio, design.paint]);
+
+  useEffect(() => {
+    studio?.applyWrap(design.wrap);
+  }, [studio, design.wrap]);
 
   useEffect(() => {
     studio?.applyDecals(design.decals);

@@ -194,6 +194,7 @@ export default function App() {
       <div className="workspace">
         <LeftPanel
           design={design}
+          media={media}
           selectedDecal={selectedDecal}
           onPatch={patch}
           onSelectDecal={setSelectedDecal}

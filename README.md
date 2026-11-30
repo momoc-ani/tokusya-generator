@@ -155,7 +155,18 @@ export interface MediaProvider {
 相关接口：`GET /api/providers/implementations`（实现与字段）、`GET /api/providers/contract`（契约自描述）、
 `GET /api/providers/integration-prompt`（生成提示词）、`POST /api/providers/import-ts`（导入 TS）。
 
-### 3.5 打印定位锚点与校验
+### 3.5 整车包覆（整版彩绘）
+
+贴花是「单面平面投影」，适合局部图案；整版彩绘用 **wrap** 模式：
+
+- 一张整版图按**世界坐标三向投影**（triplanar）铺满车身，跨面连续，没有单面贴花的接缝；
+- 参数：`scale`（一格对应真实米数，越小越密）、`rotation`、`opacity`、`offsetX/Y`；
+- 实现：`CarStudio.applyWrap()` 往车漆材质的 shader 注入采样代码，与车漆颜色混合；关闭时自动还原；
+- 与贴花可以叠加：包覆做底纹，贴花做局部点缀（如门上的蝴蝶结、车尾的主视觉）。
+
+数据字段：`design.wrap = { enabled, url, scale, rotation, opacity, mediaId? }`。
+
+### 3.6 打印定位锚点与校验
 
 痛点：3D 里的贴花位置，怎么落到实车？
 

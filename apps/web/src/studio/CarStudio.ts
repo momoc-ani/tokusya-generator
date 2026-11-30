@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { Anchor, Decal, DesignDoc, Paint, SurfaceId, VehicleSpec } from '@tokusya/shared';
+import type { Anchor, Decal, DesignDoc, Paint, SurfaceId, VehicleSpec, Wrap } from '@tokusya/shared';
 import { SURFACE_LABELS } from '@tokusya/shared';
 
 export type ViewName = 'persp' | 'front' | 'side' | 'rear' | 'top';
@@ -434,6 +434,87 @@ export class CarStudio {
       mat.roughness = paint.roughness;
       mat.clearcoat = paint.clearcoat;
       mat.clearcoatRoughness = paint.clearcoatRoughness;
+      mat.needsUpdate = true;
+    }
+  }
+
+  /**
+   * 整车包覆：用世界坐标三向投影把整版图铺满车身。
+   * 与贴花（单面平面投影）互补：包覆负责底色/连续花柄，贴花负责局部图案。
+   */
+  applyWrap(wrap: Wrap | null) {
+    const enabled = !!wrap?.enabled && !!wrap.url;
+    for (const mat of this.paintMaterials) {
+      if (!enabled) {
+        if (mat.userData.wrapApplied) {
+          mat.onBeforeCompile = () => {};
+          mat.customProgramCacheKey = () => 'tokusya-paint';
+          mat.userData.wrapApplied = false;
+          mat.needsUpdate = true;
+        }
+        continue;
+      }
+      const conf = wrap as Wrap;
+      const tex = this.texture(conf.url, false);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.needsUpdate = true;
+
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uWrapMap = { value: tex };
+        shader.uniforms.uWrapScale = { value: 1 / Math.max(0.2, conf.scale) };
+        shader.uniforms.uWrapOffset = { value: new THREE.Vector2(conf.offsetX, conf.offsetY) };
+        shader.uniforms.uWrapRotate = { value: THREE.MathUtils.degToRad(conf.rotation) };
+        shader.uniforms.uWrapOpacity = { value: conf.opacity };
+
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            '#include <common>\nvarying vec3 vWrapPos;\nvarying vec3 vWrapNormal;',
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+             vWrapPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+             vWrapNormal = normalize(mat3(modelMatrix) * objectNormal);`,
+          );
+
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+             uniform sampler2D uWrapMap;
+             uniform float uWrapScale;
+             uniform float uWrapOpacity;
+             uniform float uWrapRotate;
+             uniform vec2 uWrapOffset;
+             varying vec3 vWrapPos;
+             varying vec3 vWrapNormal;
+             vec2 wrapUv(vec2 uv) {
+               vec2 d = uv - 0.5;
+               float s = sin(uWrapRotate);
+               float c = cos(uWrapRotate);
+               return vec2(d.x * c - d.y * s, d.x * s + d.y * c) + 0.5 + uWrapOffset;
+             }`,
+          )
+          .replace(
+            '#include <map_fragment>',
+            `#include <map_fragment>
+             {
+               vec3 wn = normalize(vWrapNormal);
+               vec3 wb = pow(abs(wn), vec3(4.0));
+               wb /= max(wb.x + wb.y + wb.z, 0.0001);
+               vec4 cx = texture2D(uWrapMap, wrapUv(vWrapPos.zy * uWrapScale));
+               vec4 cy = texture2D(uWrapMap, wrapUv(vWrapPos.xz * uWrapScale));
+               vec4 cz = texture2D(uWrapMap, wrapUv(vWrapPos.xy * uWrapScale));
+               vec4 wc = cx * wb.x + cy * wb.y + cz * wb.z;
+               float wa = clamp(wc.a * uWrapOpacity, 0.0, 1.0);
+               diffuseColor.rgb = mix(diffuseColor.rgb, wc.rgb, wa);
+             }`,
+          );
+      };
+      mat.customProgramCacheKey = () => `tokusya-wrap:${conf.url}`;
+      mat.userData.wrapApplied = true;
       mat.needsUpdate = true;
     }
   }
