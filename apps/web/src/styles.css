@@ -1819,3 +1819,137 @@ select.vehicle {
   z-index: 4;
   touch-action: none;
 }
+
+/* ---------------------------- Patchy 精修 ---------------------------- */
+
+.patchy-modal {
+  width: min(1400px, 97vw);
+  height: 92vh;
+}
+
+.patchy-body {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+
+.patchy-rail {
+  border-right: 1px solid var(--line);
+  padding: 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.patchy-rail select {
+  width: 100%;
+}
+
+.patchy-thumb {
+  display: block;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.patchy-thumb img {
+  width: 100%;
+  display: block;
+}
+
+.patchy-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  margin-top: 4px;
+}
+
+.patchy-steps {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11px;
+  line-height: 1.8;
+  color: var(--text-2);
+}
+
+.patchy-frame {
+  position: relative;
+  min-height: 0;
+  background: #0a0d12;
+}
+
+.patchy-frame iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+.patchy-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-3);
+  z-index: 2;
+  background: #0a0d12;
+}
+
+.patchy-fallback {
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  overflow-y: auto;
+}
+
+.patchy-card {
+  max-width: 560px;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--text-2);
+}
+
+.patchy-card h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.patchy-card h4 {
+  margin: 18px 0 6px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.patchy-card p {
+  margin: 0 0 10px;
+}
+
+.patchy-card code {
+  font-family: var(--mono);
+  font-size: 11px;
+  background: #10141b;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.patchy-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+
+.patchy-actions .primary-btn,
+.patchy-actions .ghost-btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}

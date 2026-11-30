@@ -20,6 +20,7 @@ import { PrintModal } from './components/PrintModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ConversationsModal } from './components/ConversationsModal';
 import { FlatCanvas } from './components/FlatCanvas';
+import { PatchyModal } from './components/PatchyModal';
 import type { CarStudio } from './studio/CarStudio';
 
 const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
@@ -36,7 +37,7 @@ export default function App() {
   const [studio, setStudio] = useState<CarStudio | null>(null);
   const [selectedDecal, setSelectedDecal] = useState<string | null>(null);
   const [modal, setModal] = useState<
-    'media' | 'print' | 'settings' | 'history' | 'conversations' | 'flat' | null
+    'media' | 'print' | 'settings' | 'history' | 'conversations' | 'flat' | 'patchy' | null
   >(null);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [showAnchors, setShowAnchors] = useState(true);
@@ -253,6 +254,9 @@ export default function App() {
         <button className="ghost-btn" onClick={() => setModal('flat')}>
           2D 画布
         </button>
+        <button className="ghost-btn" onClick={() => setModal('patchy')}>
+          精修
+        </button>
         <button className="ghost-btn" onClick={() => setModal('media')}>
           素材中心
         </button>
@@ -331,6 +335,15 @@ export default function App() {
           selectedDecal={selectedDecal}
           onSelect={setSelectedDecal}
           onPatch={patch}
+          onClose={() => setModal(null)}
+          onError={(message) => notify(message, true)}
+        />
+      )}
+
+      {modal === 'patchy' && (
+        <PatchyModal
+          design={design}
+          studio={studio}
           onClose={() => setModal(null)}
           onError={(message) => notify(message, true)}
         />
