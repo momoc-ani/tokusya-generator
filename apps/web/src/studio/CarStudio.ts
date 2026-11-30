@@ -879,6 +879,96 @@ export class CarStudio {
     }
   }
 
+  /**
+   * 整版烘焙：把某个语义面按正交视角渲染成 1:1 平面图（含车漆/包覆/贴花）。
+   * 用于打印店只收栅格图的场景；矢量分块走 /print/tiles。
+   */
+  async bakeSurface(
+    surface: SurfaceId,
+    dpi = 40,
+    paintColor = '#ffffff',
+  ): Promise<{ dataUrl: string; widthMm: number; heightMm: number; pxW: number; pxH: number } | null> {
+    const frame = this.frames.get(surface);
+    if (!frame) return null;
+
+    const widthMm = frame.width * 1000;
+    const heightMm = frame.height * 1000;
+    const pxW = Math.max(64, Math.min(6000, Math.round((widthMm / 25.4) * dpi)));
+    const pxH = Math.max(64, Math.round((pxW * heightMm) / widthMm));
+
+    const cam = new THREE.OrthographicCamera(
+      -frame.width / 2,
+      frame.width / 2,
+      frame.height / 2,
+      -frame.height / 2,
+      0.01,
+      20,
+    );
+    cam.position.copy(frame.origin).addScaledVector(frame.normal, 5);
+    cam.up.copy(frame.up);
+    cam.lookAt(frame.origin);
+    cam.updateMatrixWorld();
+
+    const target = new THREE.WebGLRenderTarget(pxW, pxH, { colorSpace: THREE.SRGBColorSpace });
+    const prevBackground = this.scene.background;
+    const prevFog = this.scene.fog;
+    this.scene.background = null;
+    this.scene.fog = null;
+
+    // 只保留车漆网格：玻璃、轮胎、灯组不进入印刷面
+    const hidden: THREE.Object3D[] = [];
+    const keep = new Set<THREE.Object3D>(this.bodyMeshes);
+    this.carRoot.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || keep.has(mesh)) return;
+      if (mesh.visible) {
+        mesh.visible = false;
+        hidden.push(mesh);
+      }
+    });
+    const anchorsVisible = this.anchorRoot.visible;
+    this.anchorRoot.visible = false;
+
+    this.renderer.setRenderTarget(target);
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.clear(true, true, true);
+    this.renderer.render(this.scene, cam);
+
+    const buffer = new Uint8Array(pxW * pxH * 4);
+    this.renderer.readRenderTargetPixels(target, 0, 0, pxW, pxH, buffer);
+
+    this.renderer.setRenderTarget(null);
+    this.scene.background = prevBackground;
+    this.scene.fog = prevFog;
+    hidden.forEach((mesh) => (mesh.visible = true));
+    this.anchorRoot.visible = anchorsVisible;
+    target.dispose();
+
+    // 翻转 Y 并铺底色，避免透明区域打印成白
+    const raw = document.createElement('canvas');
+    raw.width = pxW;
+    raw.height = pxH;
+    const rawCtx = raw.getContext('2d');
+    if (!rawCtx) return null;
+    const image = rawCtx.createImageData(pxW, pxH);
+    for (let y = 0; y < pxH; y++) {
+      const src = (pxH - 1 - y) * pxW * 4;
+      image.data.set(buffer.subarray(src, src + pxW * 4), y * pxW * 4);
+    }
+    rawCtx.putImageData(image, 0, 0);
+
+    const out = document.createElement('canvas');
+    out.width = pxW;
+    out.height = pxH;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = paintColor;
+    ctx.fillRect(0, 0, pxW, pxH);
+    ctx.drawImage(raw, 0, 0);
+
+    return { dataUrl: out.toDataURL('image/png'), widthMm, heightMm, pxW, pxH };
+  }
+
   captureMain() {
     this.renderer.render(this.scene, this.camera);
     return this.renderer.domElement.toDataURL('image/png');

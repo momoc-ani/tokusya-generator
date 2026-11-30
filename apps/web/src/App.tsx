@@ -333,6 +333,7 @@ export default function App() {
       {modal === 'print' && (
         <PrintModal
           design={design}
+          studio={studio}
           onDesign={(next) => setDesignState(next)}
           onClose={() => setModal(null)}
           onError={(message) => notify(message, true)}

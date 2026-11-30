@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SURFACE_LABELS, type DesignDoc, type PrintManifest, type PrintSheet, type SurfaceId } from '@tokusya/shared';
 import { api } from '../api';
+import type { CarStudio } from '../studio/CarStudio';
 
 interface PreviewRow {
   surface: SurfaceId;
@@ -13,16 +14,19 @@ interface PreviewRow {
 
 interface Props {
   design: DesignDoc;
+  studio: CarStudio | null;
   onDesign: (design: DesignDoc) => void;
   onClose: () => void;
   onError: (message: string) => void;
 }
 
-export function PrintModal({ design, onDesign, onClose, onError }: Props) {
+export function PrintModal({ design, studio, onDesign, onClose, onError }: Props) {
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [manifest, setManifest] = useState<PrintManifest | null>(null);
   const [tiled, setTiled] = useState<Awaited<ReturnType<typeof api.printTiles>> | null>(null);
   const [tilePaper, setTilePaper] = useState<'A3' | 'A2' | 'A1' | 'A0'>('A1');
+  const [baking, setBaking] = useState('');
+  const [bakes, setBakes] = useState<Array<{ surface: string; url: string; pxW: number; pxH: number }>>([]);
   const [busy, setBusy] = useState(false);
   const [measured, setMeasured] = useState<Record<string, string>>({});
   const [result, setResult] = useState<string>('');
@@ -64,6 +68,74 @@ export function PrintModal({ design, onDesign, onClose, onError }: Props) {
       onError((err as Error).message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** 把分块 SVG 合成一份多页文档，用浏览器「另存为 PDF」即得多页 PDF */
+  const printAllPages = async () => {
+    if (!tiled) return;
+    try {
+      const [w, h] = tiled.paper.replace('mm', '').split('×').map((v) => Number(v.trim()));
+      const pages: string[] = [];
+      for (const sheet of tiled.surfaces) {
+        for (const tile of sheet.tiles) {
+          const res = await fetch(tile.url);
+          const svg = await res.text();
+          pages.push(`<section class="page">${svg.replace(/<\?xml[^>]*>/, '')}</section>`);
+        }
+      }
+      const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+        <title>${tiled.code} · 1:1 分块打印</title>
+        <style>
+          @page { size: ${w}mm ${h}mm; margin: 0; }
+          html, body { margin: 0; padding: 0; background: #fff; }
+          .page { width: ${w}mm; height: ${h}mm; page-break-after: always; overflow: hidden; }
+          .page:last-child { page-break-after: auto; }
+          .page svg { width: 100%; height: 100%; display: block; }
+          @media screen {
+            body { background: #1a1d23; padding: 16px; }
+            .page { margin: 0 auto 16px; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+          }
+        </style></head><body>${pages.join('')}
+        <script>window.addEventListener('load', () => setTimeout(() => window.print(), 400));</script>
+        </body></html>`;
+      const win = window.open('', '_blank');
+      if (!win) {
+        onError('浏览器拦截了弹窗，请允许后重试');
+        return;
+      }
+      win.document.write(html);
+      win.document.close();
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  };
+
+  /** 烘焙整版：按语义面渲染 1:1 平面图，含车漆/包覆/贴花 */
+  const bakeAll = async () => {
+    if (!studio) {
+      onError('3D 场景尚未就绪');
+      return;
+    }
+    const surfaces = Array.from(new Set(design.decals.filter((d) => d.visible).map((d) => d.surface)));
+    if (!surfaces.length) {
+      onError('没有可见贴花，先贴一张再烘焙');
+      return;
+    }
+    try {
+      const produced: Array<{ surface: string; url: string; pxW: number; pxH: number }> = [];
+      for (const surface of surfaces) {
+        setBaking(surface);
+        const result = await studio.bakeSurface(surface, 40, design.paint.color);
+        if (!result) continue;
+        produced.push({ surface, url: result.dataUrl, pxW: result.pxW, pxH: result.pxH });
+        setBakes([...produced]);
+      }
+      if (!produced.length) onError('烘焙失败：没有拿到可用的面数据');
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setBaking('');
     }
   };
 
@@ -112,6 +184,9 @@ export function PrintModal({ design, onDesign, onClose, onError }: Props) {
           </select>
           <button className="ghost-btn" onClick={() => void exportTiles()} disabled={busy}>
             1:1 分块
+          </button>
+          <button className="ghost-btn" onClick={() => void bakeAll()} disabled={!!baking}>
+            {baking ? `烘焙 ${baking}…` : '烘焙整版图'}
           </button>
           <button className="primary-btn" onClick={() => void exportSheets()} disabled={busy}>
             {busy ? <span className="spin" /> : '导出缩放模板'}
@@ -166,10 +241,48 @@ export function PrintModal({ design, onDesign, onClose, onError }: Props) {
 
           {result && <div className="notice" style={{ borderColor: 'var(--cyan)', color: '#bfefff' }}>{result}</div>}
 
+          {bakes.length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <div className="section-title">
+                整版烘焙图 <b>含车漆 / 包覆 / 贴花</b>
+              </div>
+              <div className="notice">
+                每个语义面按正交视角渲染成 1:1 平面图（当前 40dpi，用于核对与示意）。点图片另存；打印店只收栅格图时可直接给这份。
+              </div>
+              <div className="media-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))' }}>
+                {bakes.map((bake) => (
+                  <a
+                    key={bake.surface}
+                    className="media-card"
+                    href={bake.url}
+                    download={`${design.name}-${bake.surface}-1to1.png`}
+                  >
+                    <img src={bake.url} alt={bake.surface} />
+                    <div className="media-meta">
+                      <span>{SURFACE_LABELS[bake.surface as keyof typeof SURFACE_LABELS] ?? bake.surface}</span>
+                      <span style={{ color: 'var(--text-3)' }}>
+                        {bake.pxW}×{bake.pxH}
+                      </span>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
           {tiled && (
             <div style={{ marginTop: 16 }}>
               <div className="section-title">
                 1:1 分块打印包 <b>{tiled.code}</b>
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                <button className="primary-btn" onClick={() => void printAllPages()}>
+                  打印全部页（另存 PDF）
+                </button>
+                <span style={{ fontSize: 11, color: 'var(--text-3)', alignSelf: 'center' }}>
+                  打开打印面板后选「另存为 PDF」，得到 {tiled.surfaces.reduce((n, s) => n + s.tiles.length, 0)} 页
+                  {tiled.paper} 文档
+                </span>
               </div>
               <div className="notice">
                 按 100% 逐页打印后，按 <b>R行 C列</b> 拼接，相邻页保留 {tiled.surfaces[0]?.overlapMm ?? 15}mm 重叠；
