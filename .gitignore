@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+
+# 运行时数据（设计稿、上传素材、版本快照）不入库
+apps/api/data/
+!apps/api/data/.gitkeep
+
+# 本地环境变量（模型网关密钥等）
+.env
+.env.local
+*.local
+
+# 编辑器
+.vscode/
+.idea/
