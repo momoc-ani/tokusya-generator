@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AiEngineConfig, Provider } from '@tokusya/shared';
 import { api } from '../api';
+import { AddProviderModal } from './AddProviderModal';
+import { IntegrationPromptModal } from './IntegrationPromptModal';
 
 type Page = 'ui' | 'general' | 'text' | 'media' | 'about';
 
@@ -22,11 +24,26 @@ const NAV: Array<{ group?: string; key: Page; label: string; icon: string }> = [
   { group: '其他', key: 'about', label: '关于', icon: 'ⓘ' },
 ];
 
-const RUNTIMES: Array<{ value: Provider['runtime']; label: string }> = [
+interface Implementation {
+  id: string;
+  name: string;
+  description: string;
+  capabilities: string[];
+  configSchema: Array<{
+    key: string;
+    label: string;
+    type: 'string' | 'number' | 'boolean' | 'select' | 'text' | 'secret';
+    required?: boolean;
+    placeholder?: string;
+    help?: string;
+    options?: Array<{ value: string; label: string }>;
+    default?: string | number | boolean;
+  }>;
+}
+
+const FALLBACK_RUNTIMES = [
   { value: 'comfyui', label: 'ComfyUI 本地工作流' },
   { value: 'openai-images', label: 'OpenAI 兼容图片接口' },
-  { value: 'url-import', label: 'URL 导入（素材）' },
-  { value: 'upload', label: '本地上传（素材）' },
 ];
 
 export function SettingsModal({
@@ -59,6 +76,22 @@ export function SettingsModal({
   });
   const [probing, setProbing] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<Record<string, string>>({});
+  const [impls, setImpls] = useState<Implementation[]>([]);
+  const [addOpen, setAddOpen] = useState(false);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [contractOpen, setContractOpen] = useState(false);
+  const [contract, setContract] = useState<Awaited<ReturnType<typeof api.providerContract>> | null>(null);
+
+  useEffect(() => {
+    void api
+      .providerImplementations()
+      .then(setImpls)
+      .catch(() => setImpls([]));
+  }, []);
+
+  const runtimes = impls.length
+    ? impls.map((i) => ({ value: i.id, label: i.name }))
+    : FALLBACK_RUNTIMES;
 
   const saveAi = async () => {
     try {
@@ -138,6 +171,61 @@ export function SettingsModal({
                   素材与图案的供应来源。每个供应商声明自己的运行时与模型，工作台按统一契约调用，新增来源只需加一条供应商。
                 </div>
 
+                <div style={{ marginBottom: 14 }}>
+                  <button
+                    className="text-btn"
+                    onClick={() => {
+                      setContractOpen((v) => !v);
+                      if (!contract) void api.providerContract().then(setContract).catch(() => setContract(null));
+                    }}
+                  >
+                    {contractOpen ? '收起接口契约' : '查看接口契约（输入 / 输出 / 钩子）'}
+                  </button>
+                  {contractOpen && contract && (
+                    <div className="provider" style={{ marginTop: 8 }}>
+                      <div className="provider-sub">
+                        契约 v{contract.version} · 入口 {contract.entry}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginTop: 10 }}>
+                        <div>
+                          <div className="section-title">输入 MediaGenerateRequest</div>
+                          {contract.request.map((field) => (
+                            <div key={field.key} className="model-row" style={{ alignItems: 'flex-start' }}>
+                              <span className="tag">{field.type}</span>
+                              <span>
+                                <b style={{ color: 'var(--text)' }}>{field.key}</b>
+                                <span style={{ color: 'var(--text-3)' }}> · {field.note}</span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        <div>
+                          <div className="section-title">输出 MediaArtifact[]</div>
+                          {contract.artifact.map((field) => (
+                            <div key={field.key} className="model-row" style={{ alignItems: 'flex-start' }}>
+                              <span className="tag">{field.type}</span>
+                              <span>
+                                <b style={{ color: 'var(--text)' }}>{field.key}</b>
+                                <span style={{ color: 'var(--text-3)' }}> · {field.note}</span>
+                              </span>
+                            </div>
+                          ))}
+                          <div className="section-title" style={{ marginTop: 10 }}>钩子</div>
+                          {contract.hooks.map((hook) => (
+                            <div key={hook.key} className="model-row">
+                              <span className="tag">fn</span>
+                              <span>
+                                <b style={{ color: 'var(--text)' }}>{hook.key}</b>
+                                <span style={{ color: 'var(--text-3)' }}> · {hook.note}</span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div className="provider-list">
                   {providers.map((provider) => {
                     const open = editing === provider.id;
@@ -177,7 +265,9 @@ export function SettingsModal({
                         <div className="provider-foot">
                           <span className="pill">{provider.version}</span>
                           <span className="pill">{provider.models.length} 个模型</span>
-                          <span className="pill">{RUNTIMES.find((r) => r.value === provider.runtime)?.label}</span>
+                          <span className="pill">
+                            {runtimes.find((r) => r.value === provider.runtime)?.label ?? provider.runtime}
+                          </span>
                           {probeText && <span className="pill ok">{probeText}</span>}
                           <div className="spacer" />
                           <button
@@ -207,6 +297,22 @@ export function SettingsModal({
 
                         {open && (
                           <div className="models-table">
+                            {(() => {
+                              const impl = impls.find((i) => i.id === provider.runtime);
+                              return (
+                                <div className="model-row" style={{ alignItems: 'flex-start', marginBottom: 6 }}>
+                                  <span className="tag">TS</span>
+                                  <span>
+                                    <b style={{ color: 'var(--text)' }}>{impl?.name ?? provider.runtime}</b>
+                                    <span style={{ color: 'var(--text-3)' }}>
+                                      {impl
+                                        ? ` · ${impl.capabilities.join(' / ')} · 契约字段 ${impl.configSchema.length} 个`
+                                        : ' · 未找到对应实现，请检查 data/providers 下的文件'}
+                                    </span>
+                                  </span>
+                                </div>
+                              );
+                            })()}
                             {provider.models.map((model) => (
                               <div key={model.id} className="model-row">
                                 <span className="tag">{model.kind}</span>
@@ -216,44 +322,82 @@ export function SettingsModal({
                             ))}
 
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
-                              <label style={{ fontSize: 11, color: 'var(--text-3)' }}>
-                                ComfyUI 地址
-                                <input
-                                  defaultValue={provider.config.baseUrl ?? ''}
-                                  style={{ width: '100%', marginTop: 4 }}
-                                  onBlur={async (e) => {
-                                    try {
-                                      await api.patchProvider(provider.id, {
-                                        config: { ...provider.config, baseUrl: e.target.value.trim() },
-                                      });
-                                      await onRefreshProviders();
-                                    } catch (err) {
-                                      onError((err as Error).message);
-                                    }
-                                  }}
-                                />
-                              </label>
-                              <label style={{ fontSize: 11, color: 'var(--text-3)' }}>
-                                工作流文件
-                                <input
-                                  defaultValue={provider.config.workflow ?? ''}
-                                  placeholder="xxx.api.json"
-                                  style={{ width: '100%', marginTop: 4 }}
-                                  onBlur={async (e) => {
-                                    try {
-                                      await api.patchProvider(provider.id, {
-                                        config: { ...provider.config, workflow: e.target.value.trim() },
-                                      });
-                                      await onRefreshProviders();
-                                    } catch (err) {
-                                      onError((err as Error).message);
-                                    }
-                                  }}
-                                />
-                              </label>
+                              {(impls.find((i) => i.id === provider.runtime)?.configSchema ?? [
+                                { key: 'baseUrl', label: '接口地址', type: 'string' as const },
+                                { key: 'workflow', label: '工作流文件', type: 'string' as const },
+                              ]).map((field) => {
+                                const value = (provider.config as Record<string, unknown>)[field.key];
+                                const save = async (next: unknown) => {
+                                  try {
+                                    await api.patchProvider(provider.id, {
+                                      config: { ...provider.config, [field.key]: next },
+                                    });
+                                    await onRefreshProviders();
+                                  } catch (err) {
+                                    onError((err as Error).message);
+                                  }
+                                };
+                                return (
+                                  <label key={field.key} style={{ fontSize: 11, color: 'var(--text-3)' }}>
+                                    {field.label}
+                                    {field.required ? ' *' : ''}
+                                    {field.type === 'boolean' ? (
+                                      <input
+                                        type="checkbox"
+                                        defaultChecked={Boolean(value ?? field.default ?? false)}
+                                        style={{ marginTop: 6 }}
+                                        onChange={(e) => void save(e.target.checked)}
+                                      />
+                                    ) : field.type === 'text' ? (
+                                      <textarea
+                                        defaultValue={String(value ?? '')}
+                                        placeholder={field.placeholder ?? ''}
+                                        style={{ width: '100%', marginTop: 4, minHeight: 56, gridColumn: '1 / -1' }}
+                                        onBlur={(e) => void save(e.target.value.trim())}
+                                      />
+                                    ) : field.type === 'select' ? (
+                                      <select
+                                        defaultValue={String(value ?? field.default ?? '')}
+                                        style={{ width: '100%', marginTop: 4 }}
+                                        onChange={(e) => void save(e.target.value)}
+                                      >
+                                        {(field.options ?? []).map((option) => (
+                                          <option key={option.value} value={option.value}>
+                                            {option.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : (
+                                      <input
+                                        defaultValue={String(value ?? '')}
+                                        placeholder={field.placeholder ?? ''}
+                                        type={field.type === 'number' ? 'number' : field.type === 'secret' ? 'password' : 'text'}
+                                        style={{ width: '100%', marginTop: 4 }}
+                                        onBlur={(e) =>
+                                          void save(
+                                            field.type === 'number' ? Number(e.target.value) : e.target.value.trim(),
+                                          )
+                                        }
+                                      />
+                                    )}
+                                    {field.help && (
+                                      <span style={{ display: 'block', marginTop: 3, color: 'var(--text-3)', opacity: 0.8 }}>
+                                        {field.help}
+                                      </span>
+                                    )}
+                                  </label>
+                                );
+                              })}
                             </div>
 
-                            <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 8 }}>
+                            <div
+                              style={{
+                                display: provider.runtime === 'comfyui' ? 'flex' : 'none',
+                                gap: 10,
+                                alignItems: 'center',
+                                marginTop: 8,
+                              }}
+                            >
                               <label className="text-btn" style={{ cursor: 'pointer' }}>
                                 导入 ComfyUI API 工作流
                                 <input
@@ -321,7 +465,7 @@ export function SettingsModal({
                           onChange={(e) => setDraft({ ...draft, runtime: e.target.value as Provider['runtime'] })}
                           style={{ width: '100%', marginTop: 4 }}
                         >
-                          {RUNTIMES.map((r) => (
+                          {runtimes.map((r) => (
                             <option key={r.value} value={r.value}>
                               {r.label}
                             </option>
@@ -339,39 +483,9 @@ export function SettingsModal({
                     </div>
                   </div>
                 ) : (
-                  <div className="provider-add">
-                    <button
-                      onClick={() => {
-                        setDraft({
-                          name: '本地 ComfyUI',
-                          kindLabel: '图片生成',
-                          subtitle: 'localComfy.ts',
-                          version: 'v1.0.0',
-                          runtime: 'comfyui',
-                          models: [{ id: 'flux-1', name: 'FLUX.1', kind: 'image.generate' }],
-                          config: { baseUrl: 'http://192.168.38.226:8190', timeoutSec: 240 },
-                        });
-                        setCreating(true);
-                      }}
-                    >
-                      ＋ 添加供应商
-                    </button>
-                    <button
-                      onClick={() => {
-                        setDraft({
-                          name: '自定义供应商',
-                          kindLabel: '图片生成',
-                          subtitle: 'customProvider.ts',
-                          version: 'v1.0.0',
-                          runtime: 'openai-images',
-                          models: [{ id: 'custom-model', name: '自定义模型', kind: 'image.generate' }],
-                          config: {},
-                        });
-                        setCreating(true);
-                      }}
-                    >
-                      ⌾ 添加自定义供应商
-                    </button>
+                  <div className="provider-add" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                    <button onClick={() => setAddOpen(true)}>＋ 添加供应商</button>
+                    <button onClick={() => setPromptOpen(true)}>⧉ 复制接入提示词</button>
                   </div>
                 )}
               </>
@@ -507,6 +621,22 @@ export function SettingsModal({
             )}
           </div>
         </div>
+
+        {addOpen && (
+          <AddProviderModal
+            onClose={() => setAddOpen(false)}
+            onCreated={onRefreshProviders}
+            onError={onError}
+          />
+        )}
+
+        {promptOpen && (
+          <IntegrationPromptModal
+            onClose={() => setPromptOpen(false)}
+            onError={onError}
+            onToast={onToast}
+          />
+        )}
       </div>
     </div>
   );

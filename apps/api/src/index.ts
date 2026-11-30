@@ -9,11 +9,13 @@ import {
   getVehicle,
   designInputSchema,
   SURFACE_LABELS,
+  MEDIA_CONTRACT_DOC,
   type ChatEvent,
   type DesignDoc,
   type SurfaceId,
 } from '@tokusya/shared';
 import {
+  API_ROOT,
   addVersion,
   createNewDesign,
   deleteDesign,
@@ -40,6 +42,9 @@ import {
   WORKFLOW_DIR,
 } from './store';
 import { generateWithProvider, importFromUrl, probeProvider } from './media/adapters';
+import { listAdapters, CUSTOM_PROVIDER_DIR, invalidateAdapterCache } from './media/registry';
+import { validateProviderFile } from './media/validate';
+import { buildIntegrationPrompt } from './media/contract-prompt';
 import { computeSheetFrame, exportPrintSheets, printFileDir } from './media/print';
 import { runChat } from './ai/engine';
 
@@ -305,10 +310,10 @@ app.post('/api/media/generate', async (req, reply) => {
       provider,
       modelId: body.modelId,
       prompt: body.prompt,
-      negative: body.negative,
+      negativePrompt: body.negative,
       sourceImageUrl: body.sourceImageUrl,
     });
-    return result;
+    return { ...result, asset: result.assets[0] };
   } catch (err) {
     return reply.code(502).send({ error: (err as Error).message });
   }
@@ -317,6 +322,108 @@ app.post('/api/media/generate', async (req, reply) => {
 /* --------------------------------- 供应商 --------------------------------- */
 
 app.get('/api/providers', async () => listProviders());
+
+/** 公共契约自描述（输入 / 输出 / 上下文 / 钩子） */
+app.get('/api/providers/contract', async () => MEDIA_CONTRACT_DOC);
+
+/** 已加载的适配器实现（含声明式配置字段，设置页据此渲染表单） */
+app.get('/api/providers/implementations', async () => {
+  const adapters = await listAdapters();
+  return adapters.map((a) => ({
+    id: a.id,
+    name: a.name,
+    description: a.description,
+    capabilities: a.capabilities,
+    configSchema: a.configSchema,
+  }));
+});
+
+/** 生成可直接复制给其他 AI 的接入提示词（契约由服务端统一维护） */
+app.get('/api/providers/integration-prompt', async (req) => {
+  const query = (req.query ?? {}) as { name?: string; description?: string; kind?: string };
+  const prompt = buildIntegrationPrompt({
+    name: query.name,
+    description: query.description,
+    kind:
+      query.kind === 'image.edit' || query.kind === 'video.generate'
+        ? (query.kind as 'image.edit' | 'video.generate')
+        : 'image.generate',
+  });
+  return { prompt, chars: prompt.length, version: MEDIA_CONTRACT_DOC.version };
+});
+
+/** 导入一份 TS 适配器：上传文件或粘贴源码，校验契约后注册为供应商 */
+app.post('/api/providers/import-ts', async (req, reply) => {
+  const body = (req.body ?? {}) as { source?: string; fileName?: string };
+  const source = body.source ?? '';
+  if (!source.trim()) return reply.code(400).send({ error: '没有收到 TS 代码' });
+  if (!/defineMediaProvider\s*\(/.test(source)) {
+    return reply.code(400).send({ error: '代码里没有调用 defineMediaProvider()，不是合规的媒体供应商实现' });
+  }
+
+  const declared = source.match(/id:\s*['"`]([a-z][a-z0-9-]{2,40})['"`]/);
+  const fromFile = (body.fileName ?? '').replace(/\.(ts|js)$/i, '').toLowerCase();
+  const id = declared?.[1] ?? (/^[a-z][a-z0-9-]{2,40}$/.test(fromFile) ? fromFile : '');
+  if (!id) {
+    return reply.code(400).send({ error: '无法确定适配器 id：请在代码里写 id: "my-vendor"，或用文件名 my-vendor.ts' });
+  }
+
+  fs.mkdirSync(CUSTOM_PROVIDER_DIR, { recursive: true });
+  const file = path.join(CUSTOM_PROVIDER_DIR, `${id}.ts`);
+  const previous = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  fs.writeFileSync(file, source, 'utf8');
+  invalidateAdapterCache();
+
+  try {
+    const check = await validateProviderFile(file);
+    if (!check.ok) throw new Error(check.detail);
+    const adapter = (await listAdapters(true)).find((a) => a.id === id);
+    if (!adapter) throw new Error('模块未按契约导出 defineMediaProvider');
+
+    const labelOf = (capabilities: readonly string[]) =>
+      capabilities.includes('video.generate')
+        ? '视频生成'
+        : capabilities.includes('image.edit')
+          ? '图片生成/编辑'
+          : capabilities.includes('asset')
+            ? '素材'
+            : '图片生成';
+
+    const provider = upsertProvider(
+      listProviders().find((p) => p.runtime === id)?.id ?? null,
+      {
+        name: adapter.name,
+        kindLabel: labelOf(adapter.capabilities),
+        subtitle: `${id}.ts`,
+        version: 'v0.1.0',
+        runtime: id,
+        models: adapter.capabilities
+          .filter((c) => c !== 'asset')
+          .map((kind) => ({
+            id: `${id}-${kind.split('.')[1] ?? 'default'}`,
+            name: `${adapter.name} · ${kind === 'image.edit' ? '编辑' : kind === 'video.generate' ? '视频' : '默认'}`,
+            kind,
+          })),
+      },
+    );
+
+    const probe = await probeProvider(provider);
+    return {
+      provider,
+      adapter: { id: adapter.id, name: adapter.name, capabilities: adapter.capabilities },
+      file: path.relative(API_ROOT, file),
+      validation: check,
+      probe,
+      replaced: !!previous,
+    };
+  } catch (err) {
+    // 导入失败回滚到上一个文件，避免半成品留在磁盘
+    if (previous !== null) fs.writeFileSync(file, previous, 'utf8');
+    else fs.rmSync(file, { force: true });
+    invalidateAdapterCache();
+    return reply.code(400).send({ error: `导入失败：${(err as Error).message}` });
+  }
+});
 
 app.post('/api/providers', async (req) => upsertProvider(null, (req.body ?? {}) as any));
 

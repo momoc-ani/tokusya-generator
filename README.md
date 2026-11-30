@@ -95,21 +95,62 @@ packages/
 - 每次改稿自动存档版本，可在「版本」里回滚
 - 没有 API Key 时，`apps/api/src/ai/rules.ts` 用同一套 `DesignEditor` 执行本地指令（漆色、贴花、方位、旋转、透明度、视角、对称、删除…）
 
-### 3.4 供应商（媒体模型）
+### 3.4 供应商（媒体模型）：TS 契约驱动
 
-`Provider` = 一条来源声明：名称、类型标签、脚本名、版本、运行时、模型列表、配置。
-运行时由适配器实现：
+一个媒体来源 = 一份 TS 实现（`MediaProvider` 契约）+ 一条供应商记录（配置）。
+实现只管「把请求变成字节流」，落盘、入库、鉴权、UI 全部由宿主统一处理。
 
-| runtime | 用途 | 关键配置 |
+```ts
+export interface MediaProvider {
+  id: string;                 // 适配器标识，写入供应商记录的 runtime
+  name: string;
+  description: string;
+  capabilities: ('image.generate' | 'image.edit' | 'video.generate' | 'asset')[];
+
+  // 声明式配置字段：设置页「编辑模型」完全按它渲染，前端不写死任何字段
+  configSchema: ConfigField[];
+
+  validateConfig(config): { ok: boolean; errors: string[]; warnings?: string[] };
+  probe(config, ctx): Promise<{ ok: boolean; detail: string }>;
+
+  generate(
+    request: {
+      kind: 'image.generate' | 'image.edit' | 'video.generate';
+      prompt: string; negativePrompt?: string; modelId?: string;
+      sourceImageUrl?: string; width?: number; height?: number;
+      seed?: number; count?: number; extra?: Record<string, unknown>;
+    },
+    config, models,
+    ctx: {
+      fetch; logger; saveArtifact; readResource; now(); signal?;
+    },
+  ): Promise<Array<{ buffer: Uint8Array; mime: string; width?: number; height?: number; name?: string }>>;
+}
+```
+
+`defineMediaProvider()` 用于获得完整类型检查；内置实现见
+`apps/api/src/media/providers/`（ComfyUI、OpenAI 兼容、上传、URL 导入）。
+
+**新增供应商的推荐流程**（接入由外部 AI 决定，项目只提供契约）：
+
+1. 「设置 → 媒体模型 → 复制接入提示词」：复制一段包含完整契约、文件位置、注册命令、验收清单的提示词；
+2. 粘贴给 Claude / Cursor / 任意 AI，让它按提示词产出 `apps/api/data/providers/<id>.ts`；
+3. 「设置 → 媒体模型 → 添加供应商」：上传该 `.ts` 文件，或直接把代码粘贴进来；
+4. 服务端做契约自检（能否加载、`id`/`generate`/`capabilities`/`configSchema` 是否齐全），落盘后自动注册供应商；
+5. 在供应商卡片点「编辑模型」，表单字段来自该实现的 `configSchema`，填完点「检测连接」。
+
+适配器目录 `apps/api/data/providers/` 由注册表动态加载（开发态 `tsx watch` 已排除该目录，写文件不会重启服务）。
+
+内置运行时：
+
+| runtime | 用途 | 关键配置（由 TS 声明） |
 | --- | --- | --- |
-| `comfyui` | 本地 ComfyUI 出图 | `baseUrl`、`workflow`、`promptNode`、`outputNode`、`timeoutSec` |
-| `openai-images` | OpenAI 兼容 `/images/generations` | `baseUrl`、`model`、`apiKeyEnv` |
-| `upload` | 本地上传 | — |
-| `url-import` | 网络图片导入 | — |
+| `comfyui` | 本地 ComfyUI 工作流 | `baseUrl`、`workflow`、`promptNode`、`outputNode`、`timeoutSec` |
+| `openai-images` | OpenAI 兼容 `/images/generations` | `baseUrl`、`model`、`apiKeyEnv`、`size` |
+| `upload` / `url-import` | 素材入库通道 | — |
 
-**接入 ComfyUI 工作流**：在 ComfyUI 里用「工作流 → 导出(API)」得到 JSON，在「设置 → 媒体模型 → 编辑模型」里点「导入 ComfyUI API 工作流」，服务端会保存并自动识别提示词节点、采样器节点、`SaveImage` 输出节点。
-
-> UI 格式（含 `nodes/links`）的工作流无法直接提交，接口会明确报错提示改用 API 格式。
+相关接口：`GET /api/providers/implementations`（实现与字段）、`GET /api/providers/contract`（契约自描述）、
+`GET /api/providers/integration-prompt`（生成提示词）、`POST /api/providers/import-ts`（导入 TS）。
 
 ### 3.5 打印定位锚点与校验
 
@@ -166,6 +207,9 @@ POST   /api/designs/:id/print/verify
 GET    /api/media                       POST /api/media/upload | /import | /generate
 GET    /api/providers                   POST /api/providers   PATCH/DELETE /api/providers/:id
 POST   /api/providers/:id/probe         POST /api/providers/:id/workflow
+GET    /api/providers/implementations   GET /api/providers/contract
+GET    /api/providers/integration-prompt
+POST   /api/providers/import-ts         （上传或粘贴 TS 适配器）
 GET    /api/settings                    PATCH /api/settings/ai
 POST   /api/ai/chat                     SSE：status / tool_call / tool_result / design / version / text / done
 ```

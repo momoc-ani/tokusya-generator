@@ -470,11 +470,13 @@ export async function executeTool(
         providers.find((p) => p.models.some((m) => m.kind === 'image.generate'));
       if (!provider) return { ok: false, summary: '没有可用的图片供应商' };
       try {
-        const { asset } = await generateWithProvider({
+        const { assets } = await generateWithProvider({
           provider,
           prompt,
           modelId: str('model_id'),
         });
+        const asset = assets[0];
+        if (!asset) return { ok: false, summary: '供应商没有返回产物' };
         const placeOn = surfaceIdSchema.safeParse(args.place_on);
         if (placeOn.success) {
           editor.addDecal({

@@ -234,8 +234,12 @@ export const MEDIA_KIND_LABELS: Record<MediaKind, string> = {
   asset: '素材',
 };
 
-/** 供应商运行时：决定调用哪个适配器 */
-export const providerRuntimeSchema = z.enum(['comfyui', 'openai-images', 'upload', 'url-import']);
+/**
+ * 供应商运行时 = 适配器实现 id。
+ * 内置实现固定几个；AI 或开发者新增的 TS 实现写入 data/providers/<id>.ts 后同样可用。
+ */
+export const BUILTIN_ADAPTERS = ['comfyui', 'openai-images', 'http-json', 'upload', 'url-import'] as const;
+export const providerRuntimeSchema = z.string().min(1);
 export type ProviderRuntime = z.infer<typeof providerRuntimeSchema>;
 
 export const providerModelSchema = z.object({
@@ -259,6 +263,10 @@ export const providerConfigSchema = z.object({
   outputNode: z.string().optional(),
   timeoutSec: z.number().optional(),
   apiKeyEnv: z.string().optional(),
+  /** 输出尺寸，如 1024x1024 */
+  size: z.string().optional(),
+  /** 适配器自定义配置 */
+  extra: z.record(z.unknown()).optional(),
 });
 export type ProviderConfig = z.infer<typeof providerConfigSchema>;
 
@@ -329,3 +337,4 @@ export type ChatEvent =
   | { type: 'error'; message: string };
 
 export * from './vehicles';
+export * from './provider-contract';

@@ -75,6 +75,52 @@ export const api = {
     request<{ asset: MediaAsset }>('/api/media/generate', { method: 'POST', body: JSON.stringify(body) }),
 
   providers: () => request<Provider[]>('/api/providers'),
+  providerImplementations: () =>
+    request<
+      Array<{
+        id: string;
+        name: string;
+        description: string;
+        capabilities: string[];
+        configSchema: Array<{
+          key: string;
+          label: string;
+          type: 'string' | 'number' | 'boolean' | 'select' | 'text' | 'secret';
+          required?: boolean;
+          placeholder?: string;
+          help?: string;
+          options?: Array<{ value: string; label: string }>;
+          default?: string | number | boolean;
+        }>;
+      }>
+    >('/api/providers/implementations'),
+  providerContract: () =>
+    request<{
+      version: string;
+      entry: string;
+      request: Array<{ key: string; type: string; required?: boolean; note: string }>;
+      artifact: Array<{ key: string; type: string; required?: boolean; note: string }>;
+      context: Array<{ key: string; type: string; note: string }>;
+      hooks: Array<{ key: string; note: string }>;
+    }>('/api/providers/contract'),
+  integrationPrompt: (params: { name?: string; description?: string; kind?: string }) => {
+    const search = new URLSearchParams();
+    if (params.name) search.set('name', params.name);
+    if (params.description) search.set('description', params.description);
+    if (params.kind) search.set('kind', params.kind);
+    return request<{ prompt: string; chars: number; version: string }>(
+      `/api/providers/integration-prompt?${search.toString()}`,
+    );
+  },
+  importProviderTs: (body: { source: string; fileName?: string }) =>
+    request<{
+      provider: Provider;
+      adapter: { id: string; name: string; capabilities: string[] };
+      file: string;
+      validation: { ok: boolean; detail: string };
+      probe: { ok: boolean; detail: string };
+      replaced: boolean;
+    }>('/api/providers/import-ts', { method: 'POST', body: JSON.stringify(body) }),
   createProvider: (body: Partial<Provider>) =>
     request<Provider>('/api/providers', { method: 'POST', body: JSON.stringify(body) }),
   patchProvider: (id: string, body: Partial<Provider>) =>
