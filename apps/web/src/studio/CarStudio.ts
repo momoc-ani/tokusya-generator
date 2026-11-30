@@ -3,6 +3,11 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { USDZLoader } from 'three/addons/loaders/USDZLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Anchor, Decal, DesignDoc, Paint, SurfaceId, VehicleSpec, Wrap } from '@tokusya/shared';
 import { SURFACE_LABELS } from '@tokusya/shared';
@@ -164,18 +169,18 @@ export class CarStudio {
     this.clearGroup(this.decalRoot);
     this.clearGroup(this.anchorRoot);
 
-    if (spec.kind === 'glb' && spec.glbUrl) {
-      const gltf = await this.gltf.loadAsync(spec.glbUrl);
+    if (spec.kind === 'model' && spec.modelUrl) {
+      const modelScene = await this.loadModelObject(spec);
       const mountRY = this.mountRotY(spec);
       const pivotY = new THREE.Group();
       pivotY.rotation.y = mountRY;
       const pivotX = new THREE.Group();
       pivotX.rotation.x = spec.mount?.upAxis === 'z' ? -Math.PI / 2 : 0;
       pivotY.add(pivotX);
-      pivotX.add(gltf.scene);
+      pivotX.add(modelScene);
 
       const dropped: THREE.Object3D[] = [];
-      gltf.scene.traverse((obj) => {
+      modelScene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
         const name = `${mesh.name} ${mesh.parent?.name ?? ''}`;
@@ -195,7 +200,7 @@ export class CarStudio {
         }
       });
       dropped.forEach((obj) => obj.removeFromParent());
-      this.allMeshes = this.collectMeshes(gltf.scene);
+      this.allMeshes = this.collectMeshes(modelScene);
 
       this.carRoot.add(pivotY);
 
@@ -206,8 +211,22 @@ export class CarStudio {
       const scale = spec.targetLength / (length || spec.targetLength);
       pivotY.scale.setScalar(scale);
 
+      // 无专用车漆材质时（OBJ/STL 等），把顶点最多的网格当作车身并上漆
+      let fallbackBody: THREE.Mesh | undefined;
+      if (!this.paintMaterials.length) {
+        const candidate = this.collectMeshes(modelScene).sort(
+          (a, b) => (b.geometry.attributes.position?.count ?? 0) - (a.geometry.attributes.position?.count ?? 0),
+        )[0];
+        if (candidate) {
+          const upgraded = this.upgradePaint(candidate.material as THREE.MeshStandardMaterial);
+          candidate.material = upgraded;
+          this.paintMaterials.push(upgraded);
+          fallbackBody = candidate;
+        }
+      }
+
       if (spec.wheels) {
-        await this.buildWheels(spec, gltf.scene, scale);
+        await this.buildWheels(spec, modelScene, scale);
       }
 
       // 落地 + 居中
@@ -218,7 +237,7 @@ export class CarStudio {
 
       const bodyNames = spec.bodyMeshes;
       const paintNames = spec.paintMaterials ?? [];
-      gltf.scene.traverse((obj) => {
+      modelScene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
         const matName = (mesh.material as THREE.Material | undefined)?.name ?? '';
@@ -226,7 +245,10 @@ export class CarStudio {
           this.bodyMeshes.push(mesh);
         }
       });
-      if (!this.bodyMeshes.length) this.bodyMeshes.push(...this.collectMeshes(gltf.scene));
+      if (!this.bodyMeshes.length) {
+        this.bodyMeshes.push(fallbackBody ?? this.collectMeshes(modelScene)[0]);
+        this.bodyMeshes = this.bodyMeshes.filter((m): m is THREE.Mesh => !!m);
+      }
     } else {
       const group = new THREE.Group();
       group.name = 'procedural';
@@ -260,6 +282,47 @@ export class CarStudio {
 
     this.buildSurfaceFrames();
     this.frameCamera(VIEW_PRESET.persp);
+  }
+
+  /** 按扩展名/显式 format 选择加载器，不绑定 GLB */
+  private async loadModelObject(spec: VehicleSpec): Promise<THREE.Object3D> {
+    const url = spec.modelUrl as string;
+    const ext = (spec.format ?? url.split('?')[0].split('.').pop() ?? 'glb').toLowerCase();
+
+    switch (ext) {
+      case 'glb':
+      case 'gltf': {
+        const gltf = await this.gltf.loadAsync(url);
+        return gltf.scene;
+      }
+      case 'fbx': {
+        return await new FBXLoader().loadAsync(url);
+      }
+      case 'obj': {
+        const loader = new OBJLoader();
+        if (spec.mtlUrl) {
+          const materials = await new MTLLoader().loadAsync(spec.mtlUrl);
+          materials.preload();
+          loader.setMaterials(materials);
+        }
+        return await loader.loadAsync(url);
+      }
+      case 'stl': {
+        const geometry = await new STLLoader().loadAsync(url);
+        geometry.computeVertexNormals();
+        const mesh = new THREE.Mesh(
+          geometry,
+          new THREE.MeshPhysicalMaterial({ color: 0xdddddd, metalness: 0.35, roughness: 0.32 }),
+        );
+        mesh.name = 'stl-body';
+        return mesh;
+      }
+      case 'usdz': {
+        return await new USDZLoader().loadAsync(url);
+      }
+      default:
+        throw new Error(`不支持的模型格式：${ext}（支持 glb/gltf/fbx/obj/stl/usdz）`);
+    }
   }
 
   private mountRotY(spec: VehicleSpec) {

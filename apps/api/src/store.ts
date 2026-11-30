@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
+  getVehicle,
   aiEnginePatchSchema,
   defaultAnchorsForSurface,
   createDesign,
@@ -10,6 +11,8 @@ import {
   DEFAULT_VEHICLE_ID,
   type AiEngineConfig,
   type DesignDoc,
+  type ConversationMessage,
+  type ConversationSummary,
   type DesignVersion,
   type MediaAsset,
   type Provider,
@@ -482,5 +485,120 @@ export function seedIfEmpty() {
     };
     persistDesign(doc);
     addVersion(doc.id, '初始设计', 'manual', doc);
+  }
+}
+
+/* -------------------------------- 会话管理 -------------------------------- */
+
+export interface ConversationRecord {
+  id: string;
+  designId: string;
+  vehicleId: string;
+  thumbnailUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const CONV_FILE = path.join(DATA_DIR, 'conversations.json');
+const MESSAGE_DIR = path.join(DATA_DIR, 'messages');
+const THUMB_DIR = path.join(MEDIA_DIR, 'thumbs');
+
+export function listConversationRecords(): ConversationRecord[] {
+  return readJson<ConversationRecord[]>(CONV_FILE, []).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function getConversationRecord(id: string): ConversationRecord | undefined {
+  return listConversationRecords().find((c) => c.id === id);
+}
+
+export function createConversationRecord(designId: string, vehicleId: string): ConversationRecord {
+  const now = new Date().toISOString();
+  const record: ConversationRecord = { id: newId('cnv_'), designId, vehicleId, createdAt: now, updatedAt: now };
+  const list = readJson<ConversationRecord[]>(CONV_FILE, []);
+  list.push(record);
+  writeJson(CONV_FILE, list);
+  return record;
+}
+
+export function touchConversation(id: string, patch: Partial<ConversationRecord> = {}): ConversationRecord | undefined {
+  const list = readJson<ConversationRecord[]>(CONV_FILE, []);
+  const index = list.findIndex((c) => c.id === id);
+  if (index < 0) return undefined;
+  list[index] = { ...list[index], ...patch, updatedAt: new Date().toISOString() };
+  writeJson(CONV_FILE, list);
+  return list[index];
+}
+
+export function deleteConversationRecord(id: string) {
+  const list = readJson<ConversationRecord[]>(CONV_FILE, []);
+  writeJson(
+    CONV_FILE,
+    list.filter((c) => c.id !== id),
+  );
+  const msgFile = path.join(MESSAGE_DIR, `${id}.json`);
+  if (fs.existsSync(msgFile)) fs.rmSync(msgFile);
+  const thumb = path.join(THUMB_DIR, `${id}.png`);
+  if (fs.existsSync(thumb)) fs.rmSync(thumb);
+}
+
+export function listConversationMessages(id: string): ConversationMessage[] {
+  return readJson<ConversationMessage[]>(path.join(MESSAGE_DIR, `${id}.json`), []);
+}
+
+export function appendConversationMessages(id: string, messages: ConversationMessage[]) {
+  if (!messages.length) return;
+  fs.mkdirSync(MESSAGE_DIR, { recursive: true });
+  const existing = listConversationMessages(id);
+  writeJson(path.join(MESSAGE_DIR, `${id}.json`), [...existing, ...messages].slice(-200));
+}
+
+export function saveConversationThumbnail(id: string, dataUrl: string): string | undefined {
+  const match = dataUrl.match(/^data:image\/(png|jpeg);base64,(.+)$/);
+  if (!match) return undefined;
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length < 1024 || buffer.length > 8 * 1024 * 1024) return undefined;
+  fs.mkdirSync(THUMB_DIR, { recursive: true });
+  const file = path.join(THUMB_DIR, `${id}.png`);
+  fs.writeFileSync(file, buffer);
+  const url = `/files/thumbs/${id}.png`;
+  touchConversation(id, { thumbnailUrl: url });
+  return url;
+}
+
+export function conversationSummaries(): ConversationSummary[] {
+  const designs = new Map(listDesigns().map((d) => [d.id, d]));
+  const out: ConversationSummary[] = [];
+  for (const record of listConversationRecords()) {
+    const design = designs.get(record.designId);
+    if (!design) continue;
+    const vehicle = getVehicle(design.vehicleId);
+    out.push({
+      id: record.id,
+      title: design.name,
+      designId: design.id,
+      vehicleId: design.vehicleId,
+      vehicleName: vehicle.name,
+      demoOnly: vehicle.demoOnly,
+      dimensions: vehicle.dimensions,
+      thumbnailUrl: record.thumbnailUrl,
+      decalCount: design.decals.length,
+      wrapEnabled: design.wrap?.enabled ?? false,
+      versionSeq: listVersions(design.id).length,
+      messageCount: listConversationMessages(record.id).length,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    });
+  }
+  return out;
+}
+
+/** 启动时把已有设计稿补成会话，避免升级后列表为空 */
+export function seedConversations() {
+  const records = listConversationRecords();
+  const designs = listDesigns();
+  const known = new Set(records.map((r) => r.designId));
+  for (const design of designs) {
+    if (known.has(design.id)) continue;
+    createConversationRecord(design.id, design.vehicleId);
   }
 }

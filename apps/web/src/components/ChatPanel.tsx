@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ChatMetrics, DesignDoc } from '@tokusya/shared';
+import type { ChatMetrics, ConversationMessage, DesignDoc } from '@tokusya/shared';
 import { chatStream } from '../api';
 
 interface ToolEntry {
@@ -78,6 +78,8 @@ function MetricsRow({ metrics }: { metrics: ChatMetrics }) {
 
 interface Props {
   design: DesignDoc;
+  conversationId: string;
+  initialMessages?: ConversationMessage[];
   onDesign: (design: DesignDoc) => void;
   onVersion: () => void;
   engine: 'llm' | 'rules';
@@ -85,15 +87,34 @@ interface Props {
   onOpenSettings: () => void;
 }
 
-export function ChatPanel({ design, onDesign, onVersion, engine, model, onOpenSettings }: Props) {
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'hello',
-      role: 'assistant',
-      text: '我是这台 G6 的设计助手。可以直接说「引擎盖贴樱花」「漆面换成樱花粉」「右侧贴花放大一点」，我会改设计稿并留版本。',
-      tools: [],
-    },
-  ]);
+const GREETING: Message = {
+  id: 'hello',
+  role: 'assistant',
+  text: '我是这台车的设计助手。可以直接说「引擎盖贴樱花」「漆面换成樱花粉」「右侧贴花放大一点」，我会改设计稿并留版本。',
+  tools: [],
+};
+
+export function ChatPanel({
+  design,
+  conversationId,
+  initialMessages,
+  onDesign,
+  onVersion,
+  engine,
+  model,
+  onOpenSettings,
+}: Props) {
+  const [messages, setMessages] = useState<Message[]>(() => {
+    if (!initialMessages?.length) return [GREETING];
+    return initialMessages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      text: m.text,
+      tools: m.tools,
+      metrics: m.metrics,
+      engine: m.engine,
+    }));
+  });
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
@@ -144,7 +165,7 @@ export function ChatPanel({ design, onDesign, onVersion, engine, model, onOpenSe
 
     try {
       await chatStream(
-        { designId: design.id, message: content, history },
+        { conversationId, message: content, history },
         {
           signal: controller.signal,
           onEvent: (event) => {

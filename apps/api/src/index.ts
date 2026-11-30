@@ -11,12 +11,22 @@ import {
   SURFACE_LABELS,
   MEDIA_CONTRACT_DOC,
   type ChatEvent,
+  type ChatMetrics,
   type DesignDoc,
   type SurfaceId,
 } from '@tokusya/shared';
 import {
   API_ROOT,
   addVersion,
+  appendConversationMessages,
+  conversationSummaries,
+  createConversationRecord,
+  deleteConversationRecord,
+  getConversationRecord,
+  listConversationMessages,
+  saveConversationThumbnail,
+  seedConversations,
+  touchConversation,
   createNewDesign,
   deleteDesign,
   ensureDirs,
@@ -53,6 +63,7 @@ const HOST = process.env.HOST ?? '127.0.0.1';
 
 ensureDirs();
 seedIfEmpty();
+seedConversations();
 
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
 
@@ -79,6 +90,63 @@ app.get('/api/health', async () => {
     ai: publicAiConfig(),
     vehicles: ['g6-official', 'xpeng-g6', 'toycar'],
   };
+});
+
+/* ---------------------------------- 会话 ---------------------------------- */
+
+app.get('/api/conversations', async () => conversationSummaries());
+
+app.post('/api/conversations', async (req) => {
+  const body = (req.body ?? {}) as { name?: string; vehicleId?: string };
+  const design = createNewDesign({ name: body.name ?? '新建会话', ...(body.vehicleId ? { vehicleId: body.vehicleId } : {}) });
+  const record = createConversationRecord(design.id, design.vehicleId);
+  addVersion(design.id, '初始设计', 'manual', design);
+  return {
+    conversation: conversationSummaries().find((c) => c.id === record.id),
+    design,
+  };
+});
+
+app.get('/api/conversations/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const record = getConversationRecord(id);
+  if (!record) return reply.code(404).send({ error: '会话不存在' });
+  const design = getDesign(record.designId);
+  if (!design) return reply.code(404).send({ error: '会话对应的设计稿不存在' });
+  return {
+    conversation: conversationSummaries().find((c) => c.id === id),
+    design,
+    messages: listConversationMessages(id),
+    versions: listVersions(design.id),
+  };
+});
+
+app.patch('/api/conversations/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const record = getConversationRecord(id);
+  if (!record) return reply.code(404).send({ error: '会话不存在' });
+  const body = (req.body ?? {}) as { name?: string };
+  if (body.name?.trim()) patchDesign(record.designId, { name: body.name.trim() });
+  touchConversation(id);
+  return conversationSummaries().find((c) => c.id === id);
+});
+
+app.delete('/api/conversations/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const record = getConversationRecord(id);
+  if (!record) return reply.code(404).send({ error: '会话不存在' });
+  deleteConversationRecord(id);
+  deleteDesign(record.designId);
+  return { ok: true };
+});
+
+app.post('/api/conversations/:id/thumbnail', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const body = (req.body ?? {}) as { dataUrl?: string };
+  if (!body.dataUrl) return reply.code(400).send({ error: '缺少 dataUrl' });
+  const url = saveConversationThumbnail(id, body.dataUrl);
+  if (!url) return reply.code(400).send({ error: '缩略图格式或大小不合法' });
+  return { url, conversation: conversationSummaries().find((c) => c.id === id) };
 });
 
 /* ---------------------------------- 设计稿 --------------------------------- */
@@ -509,15 +577,26 @@ app.patch('/api/settings/ai', async (req) => patchAiSettings(req.body ?? {}));
 
 app.post('/api/ai/chat', async (req, reply) => {
   const body = (req.body ?? {}) as {
+    conversationId?: string;
     designId?: string;
     message?: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   };
-  if (!body.designId || !body.message?.trim()) {
-    return reply.code(400).send({ error: '缺少 designId 或 message' });
-  }
-  const design = getDesign(body.designId);
-  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  if (!body.message?.trim()) return reply.code(400).send({ error: '缺少 message' });
+
+  const record = body.conversationId ? getConversationRecord(body.conversationId) : undefined;
+  const designId = record?.designId ?? body.designId;
+  const design = designId ? getDesign(designId) : undefined;
+  if (!design) return reply.code(404).send({ error: '会话或设计稿不存在' });
+
+  const history =
+    body.history ??
+    (record
+      ? listConversationMessages(record.id)
+          .filter((m) => m.text.trim())
+          .slice(-8)
+          .map((m) => ({ role: m.role, content: m.text }))
+      : []);
 
   reply.hijack();
   const res = reply.raw;
@@ -527,20 +606,56 @@ app.post('/api/ai/chat', async (req, reply) => {
     connection: 'keep-alive',
     'x-accel-buffering': 'no',
   });
+
+  const startedAt = new Date().toISOString();
+  const assistantMessage = {
+    id: newId('msg_'),
+    role: 'assistant' as const,
+    text: '',
+    tools: [] as Array<{ callId: string; name: string; title: string; ok?: boolean; summary?: string }>,
+    createdAt: startedAt,
+    engine: undefined as 'llm' | 'rules' | undefined,
+  };
+  let metrics: ChatMetrics | undefined;
+
   const send = (event: ChatEvent) => {
+    if (event.type === 'text') assistantMessage.text += event.delta;
+    if (event.type === 'tool_call') {
+      assistantMessage.tools.push({ callId: event.callId, name: event.name, title: event.title });
+    }
+    if (event.type === 'tool_result') {
+      const target = assistantMessage.tools.find((t) => t.callId === event.callId);
+      if (target) {
+        target.ok = event.ok;
+        target.summary = event.summary;
+      }
+    }
+    if (event.type === 'metrics') metrics = event.metrics;
+    if (event.type === 'done') assistantMessage.engine = event.engine;
+
     if (res.writableEnded) return;
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   };
+
   res.write(': connected\n\n');
 
   try {
-    const result = await runChat({
-      design,
-      message: body.message,
-      history: body.history ?? [],
-      emit: send,
-    });
+    const result = await runChat({ design, message: body.message, history, emit: send });
     persistDesign(result.design);
+
+    if (record) {
+      appendConversationMessages(record.id, [
+        {
+          id: newId('msg_'),
+          role: 'user',
+          text: body.message,
+          tools: [],
+          createdAt: startedAt,
+        },
+        { ...assistantMessage, metrics },
+      ]);
+      touchConversation(record.id);
+    }
   } catch (err) {
     app.log.error(err);
     send({ type: 'error', message: (err as Error).message });

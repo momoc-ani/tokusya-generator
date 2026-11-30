@@ -35,9 +35,14 @@ export interface VehicleSpec {
   name: string;
   subtitle: string;
   license: string;
-  /** glb：外部模型；procedural：代码生成车身（按公开尺寸参数化，几何原创） */
-  kind: 'glb' | 'procedural';
-  glbUrl?: string;
+  /** model：外部模型文件；procedural：代码生成车身（按公开尺寸参数化，几何原创） */
+  kind: 'model' | 'procedural';
+  /** 模型地址；格式缺省按扩展名判断 */
+  modelUrl?: string;
+  /** 显式指定格式，覆盖扩展名推断 */
+  format?: 'glb' | 'gltf' | 'fbx' | 'obj' | 'stl' | 'usdz';
+  /** OBJ 的材质文件（.mtl） */
+  mtlUrl?: string;
   /** 归一化目标车长（米），加载后按包围盒等比缩放到该长度 */
   targetLength: number;
   /** 模型自身朝向修正（度）。统一为车头朝 +Z */
@@ -373,3 +378,40 @@ export type ChatEvent =
 
 export * from './vehicles';
 export * from './provider-contract';
+/* ------------------------------- 会话管理 -------------------------------- */
+
+export interface ConversationToolRecord {
+  callId: string;
+  name: string;
+  title: string;
+  ok?: boolean;
+  summary?: string;
+}
+
+export interface ConversationMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  tools: ConversationToolRecord[];
+  metrics?: ChatMetrics;
+  engine?: 'llm' | 'rules';
+  createdAt: string;
+}
+
+/** 会话卡片：一句话看清「这轮在改哪台车、改到第几版」 */
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  designId: string;
+  vehicleId: string;
+  vehicleName: string;
+  demoOnly?: boolean;
+  dimensions?: { length: number; width: number; height: number; wheelbase: number };
+  thumbnailUrl?: string;
+  decalCount: number;
+  wrapEnabled: boolean;
+  versionSeq: number;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}

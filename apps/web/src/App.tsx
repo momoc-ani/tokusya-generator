@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   SURFACE_LABELS,
-  defaultAnchorsForSurface,
   getVehicle,
   type AiEngineConfig,
+  type ConversationMessage,
+  type ConversationSummary,
   type DesignDoc,
   type DesignVersion,
   type MediaAsset,
@@ -17,17 +18,23 @@ import { ChatPanel } from './components/ChatPanel';
 import { MediaModal } from './components/MediaModal';
 import { PrintModal } from './components/PrintModal';
 import { SettingsModal } from './components/SettingsModal';
+import { ConversationsModal } from './components/ConversationsModal';
 import type { CarStudio } from './studio/CarStudio';
+
+const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
 
 export default function App() {
   const [design, setDesignState] = useState<DesignDoc | null>(null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversationId, setConversationId] = useState('');
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [media, setMedia] = useState<MediaAsset[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [ai, setAi] = useState<AiEngineConfig>({ baseUrl: '', model: '', temperature: 0.4, maxSteps: 6, hasApiKey: false });
   const [versions, setVersions] = useState<DesignVersion[]>([]);
   const [studio, setStudio] = useState<CarStudio | null>(null);
   const [selectedDecal, setSelectedDecal] = useState<string | null>(null);
-  const [modal, setModal] = useState<'media' | 'print' | 'settings' | 'history' | null>(null);
+  const [modal, setModal] = useState<'media' | 'print' | 'settings' | 'history' | 'conversations' | null>(null);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [showAnchors, setShowAnchors] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
@@ -41,28 +48,52 @@ export default function App() {
 
   const refreshMedia = useCallback(async () => setMedia(await api.media()), []);
   const refreshProviders = useCallback(async () => setProviders(await api.providers()), []);
+  const refreshConversations = useCallback(async () => {
+    const list = await api.conversations();
+    setConversations(list);
+    return list;
+  }, []);
   const refreshVersions = useCallback(async () => {
-    if (!design) return;
-    setVersions(await api.versions(design.id));
-  }, [design?.id]);
+    if (!conversationId) return;
+    const detail = await api.conversation(conversationId);
+    setVersions(detail.versions);
+  }, [conversationId]);
+
+  const openConversation = useCallback(async (id: string) => {
+    const detail = await api.conversation(id);
+    setConversationId(id);
+    setDesignState(detail.design);
+    setMessages(detail.messages);
+    setVersions(detail.versions);
+    window.localStorage.setItem(LAST_CONVERSATION_KEY, id);
+  }, []);
 
   useEffect(() => {
     (async () => {
       try {
-        const [health, designs, mediaList, providerList, settings] = await Promise.all([
+        const [health, mediaList, providerList, settings, list] = await Promise.all([
           api.health(),
-          api.designs(),
           api.media(),
           api.providers(),
           api.settings(),
+          api.conversations(),
         ]);
         setEngine(health.engine === 'llm' ? 'llm' : 'rules');
         setAi(settings.ai);
         setMedia(mediaList);
         setProviders(providerList);
-        const current = designs[0] ?? (await api.createDesign({ name: '未命名痛车' }));
-        setDesignState(current);
-        setVersions(await api.versions(current.id));
+
+        let items = list;
+        if (!items.length) {
+          const created = await api.createConversation({ name: 'G6 · 樱色巡游' });
+          items = await api.conversations();
+          await openConversation(created.conversation.id);
+        } else {
+          const stored = window.localStorage.getItem(LAST_CONVERSATION_KEY);
+          const target = items.find((c) => c.id === stored) ?? items[0];
+          await openConversation(target.id);
+        }
+        setConversations(items);
       } catch (err) {
         notify(`初始化失败：${(err as Error).message}`, true);
       }
@@ -133,6 +164,46 @@ export default function App() {
     }
   };
 
+  const captureThumbnail = useCallback(async () => {
+    if (!studio || !conversationId) return;
+    try {
+      const dataUrl = studio.captureMain();
+      await api.setConversationThumbnail(conversationId, dataUrl);
+      await refreshConversations();
+    } catch {
+      /* 缩略图失败不影响主流程 */
+    }
+  }, [studio, conversationId, refreshConversations]);
+
+  const createConversation = async () => {
+    try {
+      const created = await api.createConversation({
+        name: `新会话 ${new Date().toLocaleDateString('zh-CN')}`,
+        vehicleId: design?.vehicleId,
+      });
+      await refreshConversations();
+      await openConversation(created.conversation.id);
+      setModal(null);
+      notify('已新建会话');
+    } catch (err) {
+      notify((err as Error).message, true);
+    }
+  };
+
+  const removeConversation = async (id: string) => {
+    try {
+      await api.deleteConversation(id);
+      const list = await refreshConversations();
+      if (id === conversationId) {
+        if (list.length) await openConversation(list[0].id);
+        else await createConversation();
+      }
+      notify('会话已删除');
+    } catch (err) {
+      notify((err as Error).message, true);
+    }
+  };
+
   const exportCapture = (kind: 'main' | 'ortho') => {
     if (!studio) return;
     const data = kind === 'main' ? studio.captureMain() : studio.captureOrtho();
@@ -153,6 +224,7 @@ export default function App() {
   }
 
   const vehicle = getVehicle(design.vehicleId);
+  const currentConversation = conversations.find((c) => c.id === conversationId);
 
   return (
     <div className="app">
@@ -164,10 +236,14 @@ export default function App() {
             <small>Tokusya Studio</small>
           </div>
         </div>
+        <button className="ghost-btn" onClick={() => setModal('conversations')}>
+          会话 {conversations.length}
+        </button>
         <input
           className="design-name"
           value={design.name}
           onChange={(e) => patch({ name: e.target.value })}
+          onBlur={() => void refreshConversations()}
         />
         <span className="pill">{vehicle.name}</span>
         <div className="spacer" />
@@ -213,15 +289,35 @@ export default function App() {
         <div className="side">
           <OrthoPanel studio={studio} />
           <ChatPanel
+            key={conversationId}
             design={design}
+            conversationId={conversationId}
+            initialMessages={messages}
             onDesign={(next) => setDesign(next, false)}
-            onVersion={refreshVersions}
+            onVersion={async () => {
+              await refreshVersions();
+              window.setTimeout(() => void captureThumbnail(), 600);
+            }}
             engine={engine}
             model={ai.model}
             onOpenSettings={() => setModal('settings')}
           />
         </div>
       </div>
+
+      {modal === 'conversations' && (
+        <ConversationsModal
+          conversations={conversations}
+          currentId={conversationId}
+          onOpen={async (id) => {
+            await openConversation(id);
+            setModal(null);
+          }}
+          onCreate={createConversation}
+          onDelete={removeConversation}
+          onClose={() => setModal(null)}
+        />
+      )}
 
       {modal === 'media' && (
         <MediaModal
@@ -265,7 +361,7 @@ export default function App() {
           <div className="modal narrow" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <h2>版本历史</h2>
-              <span className="pill">AI 每次改稿自动存档</span>
+              <span className="pill">{currentConversation?.title ?? design.name}</span>
               <div className="spacer" />
               <button
                 className="ghost-btn"

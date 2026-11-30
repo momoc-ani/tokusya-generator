@@ -1,5 +1,7 @@
 import type {
   AiEngineConfig,
+  ConversationMessage,
+  ConversationSummary,
   Anchor,
   ChatEvent,
   DesignDoc,
@@ -32,6 +34,29 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  conversations: () => request<ConversationSummary[]>('/api/conversations'),
+  conversation: (id: string) =>
+    request<{
+      conversation: ConversationSummary;
+      design: DesignDoc;
+      messages: ConversationMessage[];
+      versions: DesignVersion[];
+    }>(`/api/conversations/${id}`),
+  createConversation: (body: { name?: string; vehicleId?: string } = {}) =>
+    request<{ conversation: ConversationSummary; design: DesignDoc }>('/api/conversations', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  renameConversation: (id: string, name: string) =>
+    request<ConversationSummary>(`/api/conversations/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
+  deleteConversation: (id: string) =>
+    request<{ ok: boolean }>(`/api/conversations/${id}`, { method: 'DELETE' }),
+  setConversationThumbnail: (id: string, dataUrl: string) =>
+    request<{ url: string; conversation: ConversationSummary }>(`/api/conversations/${id}/thumbnail`, {
+      method: 'POST',
+      body: JSON.stringify({ dataUrl }),
+    }),
+
   health: () => request<{ ok: boolean; engine: string; ai: AiEngineConfig }>('/api/health'),
 
   designs: () => request<DesignDoc[]>('/api/designs'),
@@ -148,7 +173,12 @@ export interface ChatHandlers {
 }
 
 export async function chatStream(
-  body: { designId: string; message: string; history: Array<{ role: 'user' | 'assistant'; content: string }> },
+  body: {
+    conversationId?: string;
+    designId?: string;
+    message: string;
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  },
   handlers: ChatHandlers,
 ): Promise<void> {
   const res = await fetch('/api/ai/chat', {

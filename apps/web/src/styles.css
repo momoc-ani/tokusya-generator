@@ -1334,3 +1334,130 @@ select.vehicle {
   color: var(--cyan);
   opacity: 0.85;
 }
+
+/* -------------------------------- 会话库 -------------------------------- */
+
+.conv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+  gap: 12px;
+}
+
+.conv-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #11151d;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+.conv-card:hover {
+  border-color: #39445a;
+  transform: translateY(-1px);
+}
+
+.conv-card.active {
+  border-color: rgba(55, 230, 255, 0.45);
+  box-shadow: 0 0 0 1px rgba(55, 230, 255, 0.18) inset;
+}
+
+.conv-thumb {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  background: #0a0d12;
+  overflow: hidden;
+}
+
+.conv-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.conv-thumb-empty {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-content: center;
+  gap: 2px;
+  text-align: center;
+  background: radial-gradient(120% 90% at 50% 10%, #1a2230 0%, #0b0e13 70%);
+  color: var(--text-3);
+}
+
+.conv-thumb-empty span {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.conv-thumb-empty small {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.conv-current {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(8, 16, 22, 0.85);
+  border: 1px solid rgba(55, 230, 255, 0.4);
+  color: var(--cyan);
+}
+
+.conv-body {
+  padding: 10px 12px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.conv-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conv-vehicle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.conv-dims {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.conv-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.conv-stats span {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #182030;
+  color: #9fb2c8;
+}
+
+.conv-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--text-3);
+  margin-top: 4px;
+}
