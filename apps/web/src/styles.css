@@ -1716,7 +1716,7 @@ select.vehicle {
 
 .calib-row {
   display: grid;
-  grid-template-columns: 90px 130px 1fr 110px;
+  grid-template-columns: 90px 118px 1fr 78px 104px;
   align-items: center;
   gap: 10px;
   font-size: 11.5px;

@@ -87,18 +87,22 @@ export function surfaceSize(
   design: DesignDoc,
   vehicle: VehicleSpec,
   surface: SurfaceId,
-): { widthMm: number; heightMm: number; measured: boolean; stretchPct: number } {
+): { widthMm: number; heightMm: number; measured: boolean; stretchPct: number; curvaturePct: number } {
   const spec = vehicle.surfaces[surface];
   const override = design.surfaceSizes?.[surface];
   const stretchPct = design.print.materialStretchPct ?? 0;
-  const factor = 1 / (1 + stretchPct / 100);
+  const curvaturePct = design.surfaceCurvature?.[surface] ?? 0;
+  // 曲面展开面积更大 → 先放大；材料受热拉伸 → 再缩小
+  const curvature = 1 + curvaturePct / 100;
+  const stretch = 1 / (1 + stretchPct / 100);
   const baseW = override?.widthMm ?? spec.extent[0] * 1000;
   const baseH = override?.heightMm ?? spec.extent[1] * 1000;
   return {
-    widthMm: baseW * factor,
-    heightMm: baseH * factor,
+    widthMm: baseW * curvature * stretch,
+    heightMm: baseH * curvature * stretch,
     measured: !!override,
     stretchPct,
+    curvaturePct,
   };
 }
 
@@ -476,6 +480,7 @@ async function renderTileSvg(
     paperH: number;
     measured: boolean;
     stretchPct: number;
+    curvaturePct: number;
     bleed: number;
     contentW: number;
     contentH: number;
@@ -570,7 +575,7 @@ async function renderTileSvg(
         按 100% 实际大小打印，禁止缩放
       </text>
       <text x="${TILE_MARGIN}" y="${TILE_HEADER + 4}" font-size="3.6" fill="#4a5058">
-        面尺寸 ${(realW - meta.bleed * 2).toFixed(0)} × ${(realH - meta.bleed * 2).toFixed(0)} mm（${meta.measured ? '实测' : '车模推算'}）　出血 ${meta.bleed}mm　拉伸补偿 ${meta.stretchPct}%　底材 ${design.paint.color}${design.wrap?.enabled ? '（整版包覆未拼入，见提示）' : ''}　本页范围 X ${tile.x0.toFixed(0)}–${(tile.x0 + tile.width).toFixed(0)} / Y ${tile.y0.toFixed(0)}–${(tile.y0 + tile.height).toFixed(0)}　校验码 ${code}
+        面尺寸 ${(realW - meta.bleed * 2).toFixed(0)} × ${(realH - meta.bleed * 2).toFixed(0)} mm（${meta.measured ? '实测' : '车模推算'}）　曲面 ${meta.curvaturePct}%　出血 ${meta.bleed}mm　拉伸 ${meta.stretchPct}%　底材 ${design.paint.color}${design.wrap?.enabled ? '（整版包覆未拼入，见提示）' : ''}　本页范围 X ${tile.x0.toFixed(0)}–${(tile.x0 + tile.width).toFixed(0)} / Y ${tile.y0.toFixed(0)}–${(tile.y0 + tile.height).toFixed(0)}　校验码 ${code}
       </text>
 
       <g clip-path="url(#${clipId})">
@@ -650,6 +655,7 @@ export async function exportTiledSheets(
             paperH: frame.paperH,
             measured: size.measured,
             stretchPct: size.stretchPct,
+            curvaturePct: size.curvaturePct,
             bleed,
             contentW: size.widthMm,
             contentH: size.heightMm,

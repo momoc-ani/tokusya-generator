@@ -63,6 +63,7 @@ function normalizeDesign(doc: DesignDoc): DesignDoc {
     anchors: doc.anchors ?? [],
     paintLayers: doc.paintLayers ?? [],
     surfaceSizes: doc.surfaceSizes ?? {},
+    surfaceCurvature: doc.surfaceCurvature ?? {},
     wrap: doc.wrap ?? {
       enabled: false,
       url: '',

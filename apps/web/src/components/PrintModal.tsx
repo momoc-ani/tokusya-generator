@@ -243,6 +243,7 @@ export function PrintModal({ design, studio, onDesign, onClose, onError }: Props
                 <span>面</span>
                 <span>车模推算</span>
                 <span>实车实测（宽 × 高 mm）</span>
+                <span>曲面%</span>
                 <span>差值</span>
               </div>
               {(['hood', 'roof', 'left', 'right', 'front', 'rear'] as SurfaceId[]).map((surface) => {
@@ -283,6 +284,25 @@ export function PrintModal({ design, studio, onDesign, onClose, onError }: Props
                           else next[surface] = { widthMm: measured?.widthMm ?? modelW, heightMm };
                           onDesign({ ...design, surfaceSizes: next });
                         }}
+                      />
+                    </span>
+                    <span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={20}
+                        step={0.5}
+                        placeholder="0"
+                        value={design.surfaceCurvature?.[surface] ?? ''}
+                        onChange={(e) => {
+                          const value = Number(e.target.value);
+                          const next = { ...(design.surfaceCurvature ?? {}) };
+                          if (!value) delete next[surface];
+                          else next[surface] = value;
+                          onDesign({ ...design, surfaceCurvature: next });
+                        }}
+                        style={{ width: 62, padding: '4px 6px' }}
+                        title="曲面展开比平面多出的百分比，前后保/轮眉建议 5–8%"
                       />
                     </span>
                     <span className={measured ? 'calib-diff' : 'calib-diff muted'}>
