@@ -327,7 +327,7 @@ export const designInputSchema = z.object({
     .record(z.object({ widthMm: z.number().min(50).max(8000), heightMm: z.number().min(50).max(8000) }))
     .default({}),
   /** 每面曲面展开系数（%）：曲面比平面投影多出的长度，出图需按 (1+k) 放大 */
-  surfaceCurvature: z.record(z.number().min(0).max(20)).default({}),
+  surfaceCurvature: z.record(z.number().min(0).max(60)).default({}),
   /** 面内绘制层（P1：每面一层） */
   paintLayers: z.array(paintLayerSchema).default([]),
   /** 客户参考图（建稿依据，不参与打印） */

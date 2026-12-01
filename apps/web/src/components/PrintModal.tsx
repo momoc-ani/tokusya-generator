@@ -223,6 +223,35 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
         <div className="modal-body">
           <div className="notice">
             打印尺寸以「实车实测」为准：手动量出每个面的宽高填进来，比例就按实测走；车模推算值只作初值。
+            <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                className="text-btn"
+                disabled={!studio}
+                onClick={() => {
+                  if (!studio) return;
+                  const measured = studio.measureSurfaceUnfold();
+                  const entries = Object.entries(measured);
+                  if (!entries.length) {
+                    onError('车模还没加载完，稍后再试');
+                    return;
+                  }
+                  const curvature = { ...design.surfaceCurvature };
+                  entries.forEach(([surface, info]) => {
+                    curvature[surface as keyof typeof curvature] = info.percent;
+                  });
+                  onDesign({ ...design, surfaceCurvature: curvature, updatedAt: new Date().toISOString() });
+                  onError(
+                    `已按模型测算：${entries.map(([s, i]) => `${s} ${i.percent}%`).join('　')}`,
+                  );
+                }}
+                title="用车身网格的真实曲面面积 ÷ 投影面积，算出每面的展开系数"
+              >
+                按模型测算曲面系数
+              </button>
+              <span className="hint" style={{ fontSize: 11 }}>
+                测的是三角面面积比，替代手填的曲面%；手填值仍可覆盖
+              </span>
+            </div>
           </div>
 
           <div className="calib">

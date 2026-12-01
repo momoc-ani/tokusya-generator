@@ -18,6 +18,7 @@ import {
   type Vec3,
 } from './probeMath';
 import type { Anchor, Decal, DesignDoc, Paint, SurfaceId, VehicleSpec, Wrap } from '@tokusya/shared';
+import { measureUnfold, unfoldPercent } from '@tokusya/shared';
 import { SURFACE_LABELS } from '@tokusya/shared';
 
 export type ViewName = 'persp' | 'front' | 'side' | 'rear' | 'top';
@@ -1143,6 +1144,55 @@ export class CarStudio {
     ctx.drawImage(raw, 0, 0);
 
     return { dataUrl: out.toDataURL('image/png'), widthMm, heightMm, pxW, pxH };
+  }
+
+  /**
+   * 按模型几何测算每个语义面的展开系数。
+   *
+   * 把车身网格转成世界坐标三角面，统计落在该面投影矩形内、且不背向的三角面面积，
+   * 除以同一批三角面的投影面积，得到“曲面比平面多出来的比例”。
+   * 这替代了手填的曲面系数：同一块钣金弯得越厉害，系数越大。
+   */
+  measureSurfaceUnfold(): Record<string, { percent: number; surfaceArea: number; projectedArea: number; triangles: number }> {
+    const out: Record<string, { percent: number; surfaceArea: number; projectedArea: number; triangles: number }> = {};
+    if (!this.bodyMeshes.length) return out;
+
+    // 先收集一次世界坐标三角面，避免每个面重复遍历
+    const positions: number[] = [];
+    const v = new THREE.Vector3();
+    for (const mesh of this.bodyMeshes) {
+      const geometry = mesh.geometry as THREE.BufferGeometry;
+      const attr = geometry.getAttribute('position');
+      if (!attr) continue;
+      mesh.updateMatrixWorld(true);
+      const matrix = mesh.matrixWorld;
+      const index = geometry.getIndex();
+      const count = index ? index.count : attr.count;
+      for (let i = 0; i < count; i += 1) {
+        const vi = index ? index.getX(i) : i;
+        v.fromBufferAttribute(attr as THREE.BufferAttribute, vi).applyMatrix4(matrix);
+        positions.push(v.x, v.y, v.z);
+      }
+    }
+    const triangles = Float32Array.from(positions);
+
+    for (const [surface, frame] of this.frames) {
+      const result = measureUnfold(triangles, null, {
+        origin: [frame.origin.x, frame.origin.y, frame.origin.z],
+        normal: [frame.normal.x, frame.normal.y, frame.normal.z],
+        right: [frame.right.x, frame.right.y, frame.right.z],
+        up: [frame.up.x, frame.up.y, frame.up.z],
+        width: frame.width,
+        height: frame.height,
+      });
+      out[surface] = {
+        percent: unfoldPercent(result),
+        surfaceArea: result.surfaceArea,
+        projectedArea: result.projectedArea,
+        triangles: result.triangles,
+      };
+    }
+    return out;
   }
 
   captureMain() {

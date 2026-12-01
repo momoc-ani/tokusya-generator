@@ -478,7 +478,7 @@ export default function App() {
           design={design}
           vehicle={vehicle}
           studio={studio}
-          onDesign={(next) => setDesignState(next)}
+          onDesign={(next) => setDesign(next)}
           onClose={() => setModal(null)}
           onError={(message) => notify(message, true)}
         />
