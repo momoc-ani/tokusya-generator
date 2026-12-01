@@ -13,7 +13,14 @@ import {
 } from '@tokusya/shared';
 import { DATA_DIR, MEDIA_DIR, newId } from '../store';
 import { panelSizeFor } from '../photo/draft';
-import { findSeamCrossings, seamSide, seamsForPanel, type SeamCrossing } from '@tokusya/shared';
+import {
+  findSeamCrossings,
+  panelSeamEdges,
+  resolveSeamOverlap,
+  seamSide,
+  seamsForPanel,
+  type SeamCrossing,
+} from '@tokusya/shared';
 
 const PRINT_DIR = path.join(DATA_DIR, 'prints');
 
@@ -793,6 +800,10 @@ export interface PanelSheet {
   paperKey: string;
   url: string;
   code: string;
+  /** 跨缝搭接余量（毫米），0 表示本件不跨缝 */
+  overlapMm: number;
+  /** 本件是否有刀线层 */
+  hasCutLine: boolean;
 }
 
 export interface PanelManifest {
@@ -925,6 +936,22 @@ async function renderPanelSvg(
 
   // 跨缝对位：本板件参与的缝，在靠缝的那条边上打一对 S 符号
   const mySeams = seamsForPanel(allSeams, panel.id);
+  const seamEdges = panelSeamEdges(allSeams, panel.id);
+  const overlapMm = resolveSeamOverlap(design);
+  const cutColor = design.print?.cutLineColor || '#ff00ff';
+  // 图案裁剪范围：常规按出血，跨缝那两侧至少留到「搭接余量」
+  const extraBeyondBleed = Math.max(0, overlapMm - bleed);
+  let clipX = artX;
+  let clipW = artW;
+  if (seamEdges.start && extraBeyondBleed > 0) {
+    clipX -= extraBeyondBleed * scale;
+    clipW += extraBeyondBleed * scale;
+  }
+  if (seamEdges.end && extraBeyondBleed > 0) {
+    clipW += extraBeyondBleed * scale;
+  }
+  clipX = Math.max(2, clipX);
+  clipW = Math.min(paper.w - 2 - clipX, clipW);
   const seamMarkup = mySeams
     .map((seam) => {
       const side = seamSide(seam, panel.id);
@@ -964,13 +991,57 @@ async function renderPanelSvg(
         .join('　')
     : '';
 
+  // 跨缝搭接带：从板件边缘向外铺 overlapMm，施工时压在对侧下方
+  const overlapMarkup = (() => {
+    if (overlapMm <= 0) return '';
+    const bands: string[] = [];
+    const hMm = real.heightMm;
+    if (seamEdges.start) {
+      const [bx] = toPanel(panelX - overlapMm, panelY);
+      const [bx2] = toPanel(panelX, panelY);
+      const [, by] = toPanel(panelX, panelY);
+      bands.push(`<g>
+        <rect x="${bx.toFixed(2)}" y="${by.toFixed(2)}" width="${(bx2 - bx).toFixed(2)}" height="${(hMm * scale).toFixed(2)}" fill="url(#overlap-hatch)" opacity="0.9"/>
+        <text x="${((bx + bx2) / 2).toFixed(2)}" y="${(by + 10).toFixed(2)}" font-size="4.2" fill="#6b3fa0" text-anchor="middle" font-family="${FONT}">搭接 ${overlapMm}mm</text>
+      </g>`);
+    }
+    if (seamEdges.end) {
+      const [bx] = toPanel(panelX + real.widthMm, panelY);
+      const [bx2] = toPanel(panelX + real.widthMm + overlapMm, panelY);
+      const [, by] = toPanel(panelX, panelY);
+      bands.push(`<g>
+        <rect x="${bx.toFixed(2)}" y="${by.toFixed(2)}" width="${(bx2 - bx).toFixed(2)}" height="${(hMm * scale).toFixed(2)}" fill="url(#overlap-hatch)" opacity="0.9"/>
+        <text x="${((bx + bx2) / 2).toFixed(2)}" y="${(by + 10).toFixed(2)}" font-size="4.2" fill="#6b3fa0" text-anchor="middle" font-family="${FONT}">搭接 ${overlapMm}mm</text>
+      </g>`);
+    }
+    return bands.join('');
+  })();
+
+  // 设计稿里手画的刀线（面内折线），一起进刀线层
+  const userCutMarkup = (design.cutPaths ?? [])
+    .filter((cut) => cut.surface === panel.surface && cut.points.length > 1)
+    .map((cut) => {
+      const pts = cut.points
+        .map(([x, y]) => {
+          const [px, py] = toPanel(x * surfaceW, y * surfaceH);
+          return `${px.toFixed(2)},${py.toFixed(2)}`;
+        })
+        .join(' ');
+      return `<polyline points="${pts}" fill="none" stroke="${cutColor}" stroke-width="0.5" stroke-dasharray="4 2"/>`;
+    })
+    .join('');
+
   const clipId = `panel-clip-${panel.id}`;
   const scaleLabel = scale >= 0.999 ? '1:1' : `1:${(1 / scale).toFixed(1)}`;
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
     width="${paper.w}mm" height="${paper.h}mm" viewBox="0 0 ${paper.w} ${paper.h}">
     <defs>
-      <clipPath id="${clipId}"><rect x="${artX}" y="${artY}" width="${artW}" height="${artH}"/></clipPath>
+      <clipPath id="${clipId}"><rect x="${clipX.toFixed(2)}" y="${artY}" width="${clipW.toFixed(2)}" height="${artH}"/></clipPath>
+      <pattern id="overlap-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="6" height="6" fill="#f3ecff"/>
+        <line x1="0" y1="0" x2="0" y2="6" stroke="#8e5ee0" stroke-width="1.2" stroke-opacity="0.55"/>
+      </pattern>
       <pattern id="grid-panel" width="10" height="10" patternUnits="userSpaceOnUse">
         <path d="M10 0 L0 0 0 10" fill="none" stroke="#e6e8ec" stroke-width="0.2"/>
       </pattern>
@@ -998,6 +1069,12 @@ async function renderPanelSvg(
         ${decalMarkup.join('\n')}
       </g>
       <rect x="${artX}" y="${artY}" width="${artW}" height="${artH}" fill="none" stroke="#111318" stroke-width="0.45"/>
+      ${overlapMarkup}
+      <g id="cutline" data-layer="cut">
+        <rect x="${ax0.toFixed(2)}" y="${ay0.toFixed(2)}" width="${(ax1 - ax0).toFixed(2)}" height="${(ay1 - ay0).toFixed(2)}"
+              fill="none" stroke="${cutColor}" stroke-width="0.6" stroke-dasharray="6 3"/>
+        ${userCutMarkup}
+      </g>
       ${cornerMarkup}
       ${referenceMarkup}
       ${seamMarkup}
@@ -1006,7 +1083,7 @@ async function renderPanelSvg(
         ${decals.length} 张贴花落在本板件　${design.paintLayers?.some((l) => l.surface === panel.surface && l.strokes.length) ? '含绘制层' : ''}
       </text>
       <text x="${MARGIN}" y="${paper.h - MARGIN}" font-size="2.9" fill="#6b7280">
-        施工：先按 P1–P4 与红色参考点对准实车，再从板件中心向边缘赶平；跨缝元素在本件边缘留出血。${
+        施工：先按 P1–P4 与红色参考点对准实车，再从板件中心向边缘赶平；洋红虚线 = 刀线（沿此裁切）${mySeams.length ? `；紫色斜纹 = 跨缝搭接 ${overlapMm}mm（压在对侧下方）` : ''}。${
           seamNote ? `　${seamNote}` : ''
         }
       </text>
@@ -1028,6 +1105,8 @@ async function renderPanelSvg(
       offsetYMm: comp.offsetYMm,
       paperKey: `${paper.key} 横向`,
       code: `${code}-${panel.id.toUpperCase()}`,
+      overlapMm: mySeams.length ? overlapMm : 0,
+      hasCutLine: true,
     },
   };
 }

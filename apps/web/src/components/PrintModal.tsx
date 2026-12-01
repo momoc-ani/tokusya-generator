@@ -394,6 +394,10 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
                       　（{seam.decals.map((d) => d.name).join('、')}　缝两侧 {seam.code}-A / {seam.code}-B 对位）
                     </div>
                   ))}
+                  <div style={{ fontSize: 12, marginTop: 4, color: 'var(--text-3)' }}>
+                    刀线：洋红虚线（每张图都带 data-layer="cut" 层）　搭接：
+                    {panels.panels.find((p) => (p.overlapMm ?? 0) > 0)?.overlapMm ?? 12}mm（紫色斜纹，压在对侧下方）
+                  </div>
                 </div>
               ) : null}
               {panels.warnings.map((warning) => (

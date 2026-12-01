@@ -154,6 +154,8 @@ export const api = {
         paperKey: string;
         url: string;
         code: string;
+        overlapMm?: number;
+        hasCutLine?: boolean;
       }>;
       seams: Array<{
         code: string;

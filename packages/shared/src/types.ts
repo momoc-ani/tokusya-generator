@@ -204,6 +204,10 @@ export const printSettingsSchema = z.object({
   bleedMm: z.number().min(0).max(60).default(10),
   /** 材料拉伸补偿（%）：车膜受热拉伸后变大，出图需按 1/(1+s) 缩 */
   materialStretchPct: z.number().min(-10).max(10).default(0),
+  /** 跨缝搭接余量（毫米）：跨缝图案在缝两侧各多留一段，供拼贴重叠 */
+  seamOverlapMm: z.number().min(0).max(60).default(12),
+  /** 刀线颜色（专色名/十六进制），打印店按此识别裁切层 */
+  cutLineColor: z.string().default('#ff00ff'),
 });
 export type PrintSettings = z.infer<typeof printSettingsSchema>;
 

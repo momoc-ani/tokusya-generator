@@ -98,3 +98,33 @@ export function seamSide(seam: SeamCrossing, panelId: string): 'A' | 'B' | undef
   if (seam.panels[1] === panelId) return 'B';
   return undefined;
 }
+
+
+/** 板件在缝的哪一侧 → 缝落在该板件的哪条边（出图时按此加搭接与刀线） */
+export interface PanelSeamEdges {
+  /** 缝在本件左/下边缘 */
+  start?: SeamCrossing;
+  /** 缝在本件右/上边缘 */
+  end?: SeamCrossing;
+}
+
+/**
+ * 归纳某块板件两端的缝。
+ * A 侧板件（u 小）的缝在自己的右边缘，B 侧（u 大）的缝在左边缘。
+ */
+export function panelSeamEdges(crossings: SeamCrossing[], panelId: string): PanelSeamEdges {
+  const edges: PanelSeamEdges = {};
+  for (const seam of crossings) {
+    const side = seamSide(seam, panelId);
+    if (side === 'A') edges.end = seam;
+    else if (side === 'B') edges.start = seam;
+  }
+  return edges;
+}
+
+/** 搭接余量：夹在 0–60mm，缺省 12mm */
+export function resolveSeamOverlap(design: { print?: { seamOverlapMm?: number } }): number {
+  const raw = design.print?.seamOverlapMm;
+  if (typeof raw !== 'number' || Number.isNaN(raw)) return 12;
+  return Math.min(60, Math.max(0, raw));
+}

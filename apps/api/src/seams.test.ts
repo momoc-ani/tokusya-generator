@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { decalSpan, findSeamCrossings, seamSide, seamsForPanel, type Decal, type DesignDoc, type VehicleSpec } from '@tokusya/shared';
+import {
+  decalSpan,
+  findSeamCrossings,
+  panelSeamEdges,
+  resolveSeamOverlap,
+  seamSide,
+  seamsForPanel,
+  type Decal,
+  type DesignDoc,
+  type VehicleSpec,
+} from '@tokusya/shared';
 
 const vehicle: VehicleSpec = {
   id: 'v1',
@@ -134,5 +144,28 @@ describe('跨缝拆片', () => {
     expect(seamSide(seam, 'rear-door-l')).toBe('A');
     expect(seamSide(seam, 'front-door-l')).toBe('B');
     expect(seamSide(seam, 'front-door-r')).toBeUndefined();
+  });
+});
+
+describe('跨缝搭接与刀线', () => {
+  it('panelSeamEdges：A 侧板件的缝在右边缘，B 侧在左边缘', () => {
+    const [seam] = findSeamCrossings(design([decal({ u: 0, width: 1 })]), vehicle);
+    const rear = panelSeamEdges([seam], 'rear-door-l'); // A 侧
+    const front = panelSeamEdges([seam], 'front-door-l'); // B 侧
+    expect(rear.end).toBe(seam);
+    expect(rear.start).toBeUndefined();
+    expect(front.start).toBe(seam);
+    expect(front.end).toBeUndefined();
+    // 无关板件两端都没有缝
+    expect(panelSeamEdges([seam], 'front-door-r')).toEqual({});
+  });
+
+  it('resolveSeamOverlap：缺省 12mm，超范围夹到 0–60', () => {
+    expect(resolveSeamOverlap({})).toBe(12);
+    expect(resolveSeamOverlap({ print: {} })).toBe(12);
+    expect(resolveSeamOverlap({ print: { seamOverlapMm: 8 } })).toBe(8);
+    expect(resolveSeamOverlap({ print: { seamOverlapMm: 0 } })).toBe(0);
+    expect(resolveSeamOverlap({ print: { seamOverlapMm: 999 } })).toBe(60);
+    expect(resolveSeamOverlap({ print: { seamOverlapMm: -5 } })).toBe(0);
   });
 });
