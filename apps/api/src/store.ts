@@ -238,6 +238,16 @@ export function sniffImageSize(buf: Buffer): { width: number; height: number } {
         return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
       }
     }
+    // SVG：读根节点的 width/height，缺失时退到 viewBox
+    const head = buf.toString('utf8', 0, Math.min(buf.length, 2048));
+    if (/<svg[\s>]/i.test(head)) {
+      const num = (v: string | undefined) => (v ? Math.round(Number.parseFloat(v)) : 0);
+      const w = num(head.match(/<svg[^>]*\swidth=["']([\d.]+)/i)?.[1]);
+      const h = num(head.match(/<svg[^>]*\sheight=["']([\d.]+)/i)?.[1]);
+      if (w > 0 && h > 0) return { width: w, height: h };
+      const vb = head.match(/<svg[^>]*\sviewBox=["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
+      if (vb) return { width: Math.round(Number(vb[1])), height: Math.round(Number(vb[2])) };
+    }
   } catch {
     /* 嗅探失败不阻塞上传 */
   }

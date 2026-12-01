@@ -691,6 +691,7 @@ app.post('/api/media/generate', async (req, reply) => {
     prompt?: string;
     negative?: string;
     sourceImageUrl?: string;
+    maskImageUrl?: string;
     name?: string;
   };
   if (!body.prompt) return reply.code(400).send({ error: '缺少 prompt' });
@@ -704,6 +705,7 @@ app.post('/api/media/generate', async (req, reply) => {
       negativePrompt: body.negative,
       sourceImageUrl: body.sourceImageUrl,
       name: body.name,
+      extra: body.maskImageUrl ? { maskImageUrl: body.maskImageUrl } : undefined,
     });
     return { ...result, asset: result.assets[0] };
   } catch (err) {

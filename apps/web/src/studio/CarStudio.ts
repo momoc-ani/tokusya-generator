@@ -1150,6 +1150,92 @@ export class CarStudio {
     return this.renderer.domElement.toDataURL('image/png');
   }
 
+  /** 遮罩渲染用的纯白材质（复用，出图后即还原） */
+  private flatWhite = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+  /**
+   * 出局部重绘的两路遮罩图（与 captureView 同机位、同画布尺寸，保证像素对齐）：
+   * - silhouette：只有车漆面，白底剪影
+   * - decals：只有贴花覆盖
+   * 前端把两路做像素运算得到最终遮罩，避免把车身轮廓和贴花一起重画掉。
+   */
+  captureMaskLayers(preset: { yaw: number; pitch: number; distance: number }) {
+    const savedPos = this.camera.position.clone();
+    const savedQuat = this.camera.quaternion.clone();
+    const savedBg = this.scene.background;
+    const anchorWas = this.anchorRoot.visible;
+    const probeWas = this.probeRoot.visible;
+    const carWas = this.carRoot.visible;
+    const decalWas = this.decalRoot.visible;
+
+    const swapped: Array<{ mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }> = [];
+    const hiddenMeshes: Array<{ mesh: THREE.Mesh; was: boolean }> = [];
+
+    this.anchorRoot.visible = false;
+    this.probeRoot.visible = false;
+    this.scene.background = new THREE.Color(0x000000);
+    this.frameCamera(preset);
+    this.camera.updateMatrixWorld(true);
+
+    // 1) 车漆剪影：只保留车漆网格并换成纯白
+    this.decalRoot.visible = false;
+    this.carRoot.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (this.bodyMeshes.includes(mesh)) {
+        swapped.push({ mesh, mat: mesh.material });
+        mesh.material = this.flatWhite;
+      } else {
+        hiddenMeshes.push({ mesh, was: mesh.visible });
+        mesh.visible = false;
+      }
+    });
+    this.renderer.render(this.scene, this.camera);
+    const silhouette = this.renderer.domElement.toDataURL('image/png');
+
+    // 2) 贴花覆盖：只保留贴花
+    for (const item of swapped) item.mesh.material = item.mat;
+    for (const item of hiddenMeshes) item.mesh.visible = item.was;
+    hiddenMeshes.length = 0;
+    this.carRoot.visible = false;
+    this.decalRoot.visible = true;
+    // 贴花按“图案实际不透明处”出覆盖图，而不是整块投影矩形：
+    // 像整面色带这种大面积透明的贴花，否则会被当成全屏遮挡，把可重绘区吃到零。
+    const decalMats: THREE.Material[] = [];
+    this.decalRoot.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      swapped.push({ mesh, mat: mesh.material });
+      const src = mesh.material as THREE.MeshStandardMaterial;
+      const cover = new THREE.MeshBasicMaterial({
+        map: src.map ?? null,
+        color: 0xffffff,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      decalMats.push(cover);
+      mesh.material = cover;
+    });
+    this.renderer.render(this.scene, this.camera);
+    const decals = this.renderer.domElement.toDataURL('image/png');
+
+    // 还原现场
+    for (const item of swapped) item.mesh.material = item.mat;
+    for (const mat of decalMats) mat.dispose();
+    this.carRoot.visible = carWas;
+    this.decalRoot.visible = decalWas;
+    this.anchorRoot.visible = anchorWas;
+    this.probeRoot.visible = probeWas;
+    this.scene.background = savedBg;
+    this.camera.position.copy(savedPos);
+    this.camera.quaternion.copy(savedQuat);
+    this.camera.updateMatrixWorld(true);
+    this.renderer.render(this.scene, this.camera);
+
+    return { silhouette, decals };
+  }
+
   /**
    * 按指定机位渲染一帧并取图。
    * 只借用相机，不动设计稿里存的相机参数：出图后立刻还原视角，

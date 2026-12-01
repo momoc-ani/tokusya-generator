@@ -135,6 +135,12 @@ export default defineMediaProvider({
     if (request.sourceImageUrl) {
       uploadedName = await uploadReference(ctx, baseUrl, request.sourceImageUrl);
     }
+    // 遮罩单独上传：把遮罩画进原图 alpha 会让透明区的 RGB 归零，模型会把黑洞画进去
+    let maskName: string | undefined;
+    const maskUrl = (request.extra as { maskImageUrl?: string } | undefined)?.maskImageUrl;
+    if (maskUrl) {
+      maskName = await uploadReference(ctx, baseUrl, maskUrl);
+    }
 
     const promptNode = (config.promptNode && wf[config.promptNode] ? config.promptNode : detected.promptNode) ?? undefined;
     const negativeNode =
@@ -154,6 +160,12 @@ export default defineMediaProvider({
     if (uploadedName) {
       const loader = Object.entries(wf).find(([, n]) => /LoadImage|VHS_LoadVideo/i.test(n.class_type));
       if (loader && 'image' in loader[1].inputs) loader[1].inputs.image = uploadedName;
+    }
+    if (maskName) {
+      const maskNodeId = (config as { maskNode?: string }).maskNode;
+      const maskNode = maskNodeId ? wf[maskNodeId] : undefined;
+      if (maskNode && 'image' in maskNode.inputs) maskNode.inputs.image = maskName;
+      else throw new Error('工作流配置了遮罩图，但找不到 maskNode（LoadImage 节点）');
     }
 
     const submit = await comfyFetch(

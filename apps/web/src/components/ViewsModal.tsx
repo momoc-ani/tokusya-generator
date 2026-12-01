@@ -3,6 +3,7 @@ import type { DesignDoc, VehicleSpec } from '@tokusya/shared';
 import { SURFACE_LABELS } from '@tokusya/shared';
 import type { CarStudio } from '../studio/CarStudio';
 import { api } from '../api';
+import { buildEditMask, maskCoverage } from '../studio/maskMath';
 
 /** 预设机位：yaw 0=车头、±90=左右侧、180=车尾；pitch 为俯角 */
 const PRESETS = [
@@ -19,6 +20,86 @@ const DEFAULT_KEYS = ['front34', 'left', 'rear34', 'right34'];
 interface ViewImage {
   label: string;
   url: string;
+  /** 该图对应的机位，做遮罩时要按同一机位再渲两路遮罩 */
+  preset?: { yaw: number; pitch: number; distance: number };
+}
+
+/** 局部重绘：按机位渲出剪影+贴花两路遮罩，做成 alpha=0 的待重绘图 */
+async function buildMaskedSource(
+  studio: CarStudio,
+  shot: ViewImage,
+  // 轮廓内缩 8px 把车身边线留在保留区；贴花外扩 24px，
+  // 因为遮罩会被降到 latent 网格（8px/格），只护住图案像素救不回细线。
+  erodePx = 8,
+  dilatePx = 24,
+): Promise<{ sourceUrl: string; maskUrl: string; coverage: number }> {
+  if (!shot.preset) throw new Error('缺少机位信息，无法生成遮罩');
+  const layers = studio.captureMaskLayers(shot.preset);
+  const [srcImg, silImg, decImg] = await Promise.all([
+    loadImage(shot.url),
+    loadImage(layers.silhouette),
+    loadImage(layers.decals),
+  ]);
+  if (!srcImg || !silImg || !decImg) throw new Error('遮罩图层加载失败');
+
+  // ComfyUI 会把尺寸规整到 32 的倍数。这里用**裁剪**而不是缩放，
+  // 否则保留区与原图错位，边缘会出现本不该有的重绘痕迹。
+  const w = Math.max(64, Math.floor(srcImg.width / 32) * 32);
+  const h = Math.max(64, Math.floor(srcImg.height / 32) * 32);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('画布不可用');
+  ctx.drawImage(srcImg, 0, 0, w, h, 0, 0, w, h);
+  const src = ctx.getImageData(0, 0, w, h);
+
+  // 两路遮罩按同一裁剪区取红通道（白=属于该层）
+  const channel = (img: HTMLImageElement) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const cc = c.getContext('2d');
+    if (!cc) throw new Error('画布不可用');
+    cc.drawImage(img, 0, 0, w, h, 0, 0, w, h);
+    const data = cc.getImageData(0, 0, w, h).data;
+    const out = new Uint8ClampedArray(w * h);
+    for (let i = 0, p = 0; i < out.length; i += 1, p += 4) out[i] = data[p];
+    return out;
+  };
+
+  const mask = buildEditMask({
+    silhouette: channel(silImg),
+    decals: channel(decImg),
+    width: w,
+    height: h,
+    erodePx,
+    dilatePx,
+  });
+
+  // 遮罩单独出一张黑白图（白=重绘）。不能写进原图 alpha：
+  // 画布导出时 alpha=0 的像素 RGB 会被清零，模型会把黑洞当成图案画进去。
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = w;
+  maskCanvas.height = h;
+  const mctx = maskCanvas.getContext('2d');
+  if (!mctx) throw new Error('画布不可用');
+  const maskImage = mctx.createImageData(w, h);
+  for (let i = 0, p = 0; i < mask.length; i += 1, p += 4) {
+    const v = mask[i] > 0 ? 255 : 0;
+    maskImage.data[p] = v;
+    maskImage.data[p + 1] = v;
+    maskImage.data[p + 2] = v;
+    maskImage.data[p + 3] = 255;
+  }
+  mctx.putImageData(maskImage, 0, 0);
+
+  return {
+    sourceUrl: canvas.toDataURL('image/png'),
+    maskUrl: maskCanvas.toDataURL('image/png'),
+    coverage: maskCoverage(mask),
+  };
 }
 
 interface ViewsModalProps {
@@ -165,8 +246,14 @@ export function ViewsModal({
   const [saving, setSaving] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiProgress, setAiProgress] = useState('');
+  /** 本轮 AI 图是否走了局部重绘 */
+  const [aiMasked, setAiMasked] = useState(false);
   /** 能做图生图的供应商（MiniMax H3 / ComfyUI 之类） */
   const [editor, setEditor] = useState<{ id: string; modelId?: string; name: string } | null>(null);
+  /** 支持局部重绘（带 SetLatentNoiseMask 的工作流）的供应商 */
+  const [maskEditor, setMaskEditor] = useState<{ id: string; modelId?: string; name: string } | null>(null);
+  /** 是否锁定车身轮廓与贴花（走遮罩局部重绘） */
+  const [lockOutline, setLockOutline] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -177,10 +264,12 @@ export function ViewsModal({
           .filter((p) => p.enabled)
           .map((p) => {
             const model = p.models.find((m) => m.kind === 'image.edit');
-            return model ? { id: p.id, modelId: model.id, name: p.name } : null;
+            return model ? { id: p.id, modelId: model.id, name: p.name, workflow: String(p.config?.workflow ?? '') } : null;
           })
-          .filter((v): v is { id: string; modelId: string; name: string } => Boolean(v));
-        if (!cancelled) setEditor(usable[0] ?? null);
+          .filter((v): v is { id: string; modelId: string; name: string; workflow: string } => Boolean(v));
+        if (cancelled) return;
+        setEditor(usable[0] ?? null);
+        setMaskEditor(usable.find((p) => /mask/i.test(p.workflow)) ?? null);
       } catch {
         if (!cancelled) setEditor(null);
       }
@@ -222,7 +311,9 @@ export function ViewsModal({
       ],
       footer:
         kind === 'ai'
-          ? `AI 成品图由 ${editor?.name ?? '图生图供应商'} 基于同一份结构图重绘：车身结构与贴花位置沿用 3D 设计稿，施工尺寸仍以「打印校验」的分块页为准。`
+          ? `AI 成品图由 ${(aiMasked ? maskEditor?.name : editor?.name) ?? '图生图供应商'} ${
+              aiMasked ? '按遮罩局部重绘（轮廓与贴花保留原像素，仅重画漆面）' : '整幅重绘'
+            }：车身结构与贴花位置沿用 3D 设计稿，施工尺寸仍以「打印校验」的分块页为准。`
           : `同一份设计稿渲染，结构与贴花位置可直接对应 3D 工作台；毫米级施工尺寸以「打印校验」的分块页为准。`,
     });
     setSheet(url);
@@ -244,7 +335,7 @@ export function ViewsModal({
       const shots: ViewImage[] = [];
       for (const preset of picked) {
         const url = studio.captureView(preset);
-        if (url) shots.push({ label: preset.label, url });
+        if (url) shots.push({ label: preset.label, url, preset: { yaw: preset.yaw, pitch: preset.pitch, distance: preset.distance } });
       }
       setStructural(shots);
       setAi([]);
@@ -268,6 +359,7 @@ export function ViewsModal({
       return;
     }
     setAiBusy(true);
+    setAiMasked(lockOutline && Boolean(maskEditor));
     const results: ViewImage[] = [];
     try {
       for (let i = 0; i < structural.length; i += 1) {
@@ -275,12 +367,25 @@ export function ViewsModal({
         setAiProgress(`${i + 1}/${structural.length} · ${shot.label}`);
         // 视角名里带 "3/4" 这类斜杠，文件名要先清理，否则会被当成路径截断
         const safeLabel = shot.label.replace(/[\\/:*?"<>|\s]+/g, '-');
-        const file = await dataUrlToFile(shot.url, `view-${safeLabel}.png`);
-        const source = await api.uploadMedia(file);
+        const useMask = lockOutline && Boolean(maskEditor) && Boolean(shot.preset) && Boolean(studio);
+
+        let sourceUrl: string;
+        let maskUrl: string | undefined;
+        if (useMask && studio && maskEditor) {
+          const masked = await buildMaskedSource(studio, shot);
+          setAiProgress(`${i + 1}/${structural.length} · ${shot.label} · 遮罩 ${(masked.coverage * 100).toFixed(0)}%`);
+          sourceUrl = (await api.uploadMedia(await dataUrlToFile(masked.sourceUrl, `view-${safeLabel}.png`))).url;
+          maskUrl = (await api.uploadMedia(await dataUrlToFile(masked.maskUrl, `mask-${safeLabel}.png`))).url;
+        } else {
+          sourceUrl = (await api.uploadMedia(await dataUrlToFile(shot.url, `view-${safeLabel}.png`))).url;
+        }
+
+        const target = useMask && maskEditor ? maskEditor : editor;
         const { asset } = await api.generateMedia({
-          providerId: editor.id,
-          modelId: editor.modelId,
-          sourceImageUrl: source.url,
+          providerId: target.id,
+          modelId: target.modelId,
+          sourceImageUrl: sourceUrl,
+          maskImageUrl: maskUrl,
           prompt:
             `<Picture 1> 是一辆${vehicle.name}的${shot.label}渲染图，车身设计见门上的图案。` +
             `把 <Picture 1> 重绘成摄影棚实拍照片：保留车身轮廓、车窗形状、轮毂样式、以及贴花的图案与位置不变；` +
@@ -321,6 +426,15 @@ export function ViewsModal({
     } finally {
       setSaving(false);
     }
+  };
+
+  /** 用 blob 打开大图（dataURL 直接 window.open 会被部分浏览器拦） */
+  const openLarge = async () => {
+    if (!sheet) return;
+    const blob = await (await fetch(sheet)).blob();
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
 
   const download = () => {
@@ -381,7 +495,9 @@ export function ViewsModal({
             <p className="hint" style={{ fontSize: 12, lineHeight: 1.7 }}>
               结构图是同一份设计稿的 3D 渲染，贴花位置与工作台一致。
               {editor
-                ? `已检测到图生图供应商「${editor.name}」，可把每个视角重绘成实拍质感；重绘只改质感，不改结构与贴花位置。`
+                ? `已检测到图生图供应商「${editor.name}」${
+                    maskEditor ? `，以及局部重绘工作流「${maskEditor.name}」：勾选「锁定轮廓与贴花」时只重画漆面，车身轮廓与贴花保留原像素` : '，可把每个视角重绘成实拍质感'
+                  }。`
                 : '要出实拍质感成品图，需先在设置 → 媒体模型配置 image.edit 供应商。'}
             </p>
           </div>
@@ -417,6 +533,27 @@ export function ViewsModal({
                   </button>
                 </>
               )}
+              <label
+                className="text-btn"
+                style={{ cursor: maskEditor ? 'pointer' : 'not-allowed', opacity: maskEditor ? 1 : 0.45 }}
+                title={
+                  maskEditor
+                    ? '按机位渲出剪影与贴花遮罩，只重画漆面，轮廓与贴花保留原像素'
+                    : '未配置局部重绘工作流（含 SetLatentNoiseMask）'
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={lockOutline && Boolean(maskEditor)}
+                  disabled={!maskEditor}
+                  onChange={(e) => setLockOutline(e.target.checked)}
+                  style={{ marginRight: 5 }}
+                />
+                锁定轮廓与贴花
+              </label>
+              <button className="text-btn" onClick={openLarge} disabled={!sheet}>
+                查看大图
+              </button>
               <button className="text-btn" onClick={download} disabled={!sheet}>
                 下载 PNG
               </button>
@@ -438,7 +575,12 @@ export function ViewsModal({
               }}
             >
               {sheet ? (
-                <img src={sheet} alt="效果图版面" style={{ width: '100%', display: 'block' }} />
+                <img
+                  src={sheet}
+                  alt="效果图版面"
+                  onClick={openLarge}
+                  style={{ width: '100%', display: 'block', cursor: 'zoom-in' }}
+                />
               ) : (
                 <p className="hint" style={{ fontSize: 13, textAlign: 'center' }}>
                   选好视角后点「生成效果图」：

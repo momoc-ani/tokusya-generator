@@ -199,6 +199,7 @@ export const api = {
     prompt: string;
     negative?: string;
     sourceImageUrl?: string;
+    maskImageUrl?: string;
     name?: string;
   }) => request<{ asset: MediaAsset }>('/api/media/generate', { method: 'POST', body: JSON.stringify(body) }),
 
