@@ -1,5 +1,5 @@
 import type { Decal, PanelSpec, PrintSettings, SurfaceId } from './types';
-import { SURFACE_IDS } from './types';
+import { SURFACE_IDS, SURFACE_LABELS } from './types';
 
 /**
  * 印前检查：把「打出来才发现」的问题提前到出图前。
@@ -25,6 +25,9 @@ export type PreflightInput = {
   surfaceCurvature?: Partial<Record<SurfaceId, number>>;
   paintLayerCount?: number;
 };
+
+/** 白底留白目标：≥60%（真实痛车实拍口径），按外接框估算覆盖率 */
+export const WHITE_SPACE_TARGET = 0.6;
 
 export type PreflightReport = {
   items: PreflightItem[];
@@ -78,6 +81,77 @@ export function colorDistance(a: string, b: string): number {
   const [r1, g1, b1] = parse(a);
   const [r2, g2, b2] = parse(b);
   return Math.round(Math.sqrt((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2));
+}
+
+/** 只认「角色/立绘/人物/人像」这类命名；主题名（如遐蝶）不算，否则底纹弧带会被误判成角色 */
+const CHARACTER_NAME = /角色|立绘|人物|人像|character/i;
+
+/** B 柱：同侧前门与后门之间那段缝（板件 uRange 的间隙），返回 0..1 坐标区间 */
+export function bPillarZones(panels: PanelSpec[], surface: SurfaceId): Array<[number, number]> {
+  const front = panels.filter((p) => p.surface === surface && /前门/.test(p.name));
+  const rear = panels.filter((p) => p.surface === surface && /后门/.test(p.name));
+  const zones: Array<[number, number]> = [];
+  for (const f of front) {
+    for (const r of rear) {
+      const fMid = (f.uRange[0] + f.uRange[1]) / 2;
+      const rMid = (r.uRange[0] + r.uRange[1]) / 2;
+      // 前门靠车头（u 大），B 柱在两者之间
+      const [lo, hi] = fMid > rMid ? [r.uRange[1], f.uRange[0]] : [f.uRange[1], r.uRange[0]];
+      if (hi - lo >= 0 && hi - lo < 0.12) zones.push([Number(lo.toFixed(4)), Number(hi.toFixed(4))]);
+    }
+  }
+  return zones;
+}
+
+export type CoverageCell = { surface: SurfaceId; weight: number };
+
+/**
+ * 墨量覆盖率：按贴花外接框在面内做网格并集（200×80 格），按面面积加权。
+ * 外接框包含透明边，所以这是**上界估算**——真值只会更低。
+ */
+export function inkCoverage(decals: Decal[], weights: Partial<Record<SurfaceId, number>>): number {
+  const surfaces = [...new Set(decals.filter((d) => d.visible).map((d) => d.surface))];
+  if (!surfaces.length) return 0;
+  const COLS = 200;
+  const ROWS = 80;
+  let coveredTotal = 0;
+  let weightTotal = 0;
+
+  for (const surface of surfaces) {
+    const footprints = decals.filter((d) => d.visible && d.surface === surface).map(decalFootprint);
+    const covered = new Uint8Array(COLS * ROWS);
+    for (const f of footprints) {
+      const c0 = Math.max(0, Math.floor(f.u0 * COLS));
+      const c1 = Math.min(COLS - 1, Math.ceil(f.u1 * COLS) - 1);
+      const r0 = Math.max(0, Math.floor(f.v0 * ROWS));
+      const r1 = Math.min(ROWS - 1, Math.ceil(f.v1 * ROWS) - 1);
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) covered[r * COLS + c] = 1;
+    }
+    let hit = 0;
+    for (let i = 0; i < covered.length; i++) hit += covered[i];
+    const ratio = hit / covered.length;
+    const weight = weights[surface] ?? 1;
+    coveredTotal += ratio * weight;
+    weightTotal += weight;
+  }
+  return weightTotal ? Number((coveredTotal / weightTotal).toFixed(4)) : 0;
+}
+
+/** 面权重 = 实际面积（实测优先，其次板件尺寸之和，最后按 1 计） */
+export function surfaceWeights(input: Pick<PreflightInput, 'surfaceSizes' | 'panels'>): Partial<Record<SurfaceId, number>> {
+  const weights: Partial<Record<SurfaceId, number>> = {};
+  for (const surface of SURFACE_IDS) {
+    const measured = input.surfaceSizes[surface];
+    if (measured) {
+      weights[surface] = measured.widthMm * measured.heightMm;
+      continue;
+    }
+    const area = input.panels
+      .filter((p) => p.surface === surface && p.sizeMm)
+      .reduce((sum, p) => sum + (p.sizeMm!.widthMm * p.sizeMm!.heightMm), 0);
+    if (area > 0) weights[surface] = area;
+  }
+  return weights;
 }
 
 export function runPreflight(input: PreflightInput): PreflightReport {
@@ -220,7 +294,86 @@ export function runPreflight(input: PreflightInput): PreflightReport {
     });
   }
 
-  // 9. 刀线可识别
+  // 9. 跨面构图：角色头部是否压在 B 柱上
+  const characterHits: string[] = [];
+  const characterUnknown: string[] = [];
+  let characterSeen = 0;
+  for (const decal of visible) {
+    if (decal.surface !== 'left' && decal.surface !== 'right') continue;
+    if (!CHARACTER_NAME.test(decal.name)) continue;
+    characterSeen += 1;
+    const zones = bPillarZones(input.panels, decal.surface);
+    const f = decalFootprint(decal);
+    if (!zones.length) {
+      characterUnknown.push(`${decal.name}（${SURFACE_LABELS[decal.surface]}）`);
+      continue;
+    }
+    for (const [lo, hi] of zones) {
+      if (f.u0 < hi && f.u1 > lo) {
+        characterHits.push(`${decal.name}（${SURFACE_LABELS[decal.surface]}，B 柱 ${lo}–${hi}）`);
+        break;
+      }
+    }
+  }
+  if (characterHits.length > 0) {
+    items.push({
+      id: 'composition-pillar',
+      level: 'fail',
+      title: '角色压到了 B 柱',
+      detail: `${characterHits.join('、')}：B 柱是门缝折角，图案会断开且贴不平；把角色往前门中前部挪或整体缩小（按图案外接框判断，头是否真压上还要看效果图）`,
+    });
+  } else if (characterUnknown.length > 0) {
+    items.push({
+      id: 'composition-pillar',
+      level: 'warn',
+      title: 'B 柱位置未知，没法判定',
+      detail: `${characterUnknown.join('、')}：该面缺少后门板件，量不到前后门之间的缝；先在车系标定里补齐板件`,
+    });
+  } else if (characterSeen > 0) {
+    items.push({
+      id: 'composition-pillar',
+      level: 'pass',
+      title: '角色没有压在 B 柱上',
+      detail: '图案外接框与前后门之间的缝不重叠',
+    });
+  } else {
+    items.push({
+      id: 'composition-pillar',
+      level: 'pass',
+      title: '没识别到角色贴花',
+      detail: '贴花命名带上「角色 / 立绘」才能检查是否压到 B 柱',
+    });
+  }
+
+  // 10. 白底留白
+  const ink = inkCoverage(visible, surfaceWeights(input));
+  const white = Number((1 - ink).toFixed(4));
+  if (visible.length === 0) {
+    items.push({ id: 'white-space', level: 'pass', title: '空稿', detail: '没有图案也就谈不上留白' });
+  } else if (white >= WHITE_SPACE_TARGET) {
+    items.push({
+      id: 'white-space',
+      level: 'pass',
+      title: `留白 ${Math.round(white * 100)}%`,
+      detail: '达到 60% 留白目标（按贴花外接框估算，实际通常更宽）',
+    });
+  } else if (white >= 0.4) {
+    items.push({
+      id: 'white-space',
+      level: 'warn',
+      title: `留白 ${Math.round(white * 100)}%，不足 60%`,
+      detail: '图案铺得太满会盖住车身线条；留白按外接框估，透明边多的图案实际会更宽，可先看效果图再定',
+    });
+  } else {
+    items.push({
+      id: 'white-space',
+      level: 'warn',
+      title: `留白只剩 ${Math.round(white * 100)}%`,
+      detail: '几乎整面铺满，成车会显得闷；除非就是满版风格，否则收掉一部分底纹',
+    });
+  }
+
+  // 11. 刀线可识别
   const contrast = colorDistance(print.cutLineColor, input.paint.color);
   if (contrast >= 60) {
     items.push({ id: 'cutline', level: 'pass', title: `刀线 ${print.cutLineColor}`, detail: `与车身色差 ${contrast}，够显眼` });

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { colorDistance, crossedSeams, decalFootprint, runPreflight, seamLines } from './preflight';
+import {
+  bPillarZones,
+  colorDistance,
+  crossedSeams,
+  decalFootprint,
+  inkCoverage,
+  runPreflight,
+  seamLines,
+  surfaceWeights,
+} from './preflight';
 import type { Decal, PanelSpec, PrintSettings } from './types';
 
 const print = (patch: Partial<PrintSettings> = {}): PrintSettings => ({
@@ -167,5 +176,111 @@ describe('印前检查结论', () => {
     );
     expect(pick(report, 'seam').level).toBe('pass');
     expect(pick(report, 'overflow').level).toBe('pass');
+  });
+});
+
+describe('B 柱与跨面构图', () => {
+  const doors = [panel([0.26, 0.56]), panel([0.59, 0.97])];
+  const named = (uRange: [number, number], name: string): PanelSpec => ({ ...panel(uRange), name });
+
+  it('B 柱 = 前门与后门之间的缝：G6 左侧 [0.56, 0.59]', () => {
+    expect(bPillarZones([named([0.26, 0.56], '左后门'), named([0.59, 0.97], '左前门')], 'left')).toEqual([[0.56, 0.59]]);
+  });
+
+  it('缺后门板件时拿不到 B 柱位置', () => {
+    expect(bPillarZones([named([0.59, 0.97], '左前门')], 'left')).toEqual([]);
+  });
+
+  it('角色横向跨过 B 柱 → fail', () => {
+    const report = runPreflight(
+      base({
+        panels: [named([0.26, 0.56], '左后门'), named([0.59, 0.97], '左前门')],
+        decals: [decal({ name: '遐蝶 · 角色立绘', u: 0.08, width: 0.3 })],
+      }),
+    );
+    const item = pick(report, 'composition-pillar');
+    expect(item.level).toBe('fail');
+    expect(item.detail).toContain('遐蝶 · 角色立绘');
+    expect(report.ok).toBe(false);
+  });
+
+  it('角色留在前门内（不碰缝）→ pass', () => {
+    const report = runPreflight(
+      base({
+        panels: [named([0.26, 0.56], '左后门'), named([0.59, 0.97], '左前门')],
+        decals: [decal({ name: '遐蝶 · 角色立绘', u: 0.3, width: 0.2 })],
+      }),
+    );
+    expect(pick(report, 'composition-pillar').level).toBe('pass');
+  });
+
+  it('侧面没有后门板件 → 提示 B 柱位置未知（warn，不误判 fail）', () => {
+    const report = runPreflight(
+      base({
+        panels: [named([0.59, 0.97], '左前门')],
+        decals: [decal({ name: '角色立绘', u: 0.1, width: 0.4 })],
+      }),
+    );
+    const item = pick(report, 'composition-pillar');
+    expect(item.level).toBe('warn');
+    expect(item.detail).toContain('后门板件');
+  });
+
+  it('名字里没有角色字样就不检查构图，且提示命名建议', () => {
+    const report = runPreflight(base({ decals: [decal({ name: '紫色弧带' })] }));
+    const item = pick(report, 'composition-pillar');
+    expect(item.level).toBe('pass');
+    expect(item.detail).toContain('命名');
+  });
+});
+
+describe('白底留白估算', () => {
+  it('单面满幅贴花覆盖约 100%，留白接近 0', () => {
+    const ratio = inkCoverage([decal({ u: 0, v: 0, width: 1, height: 1 })], { left: 1000 });
+    expect(ratio).toBeGreaterThan(0.95);
+  });
+
+  it('两个 20%×20% 贴花覆盖约 8%（叠加重合只算一次）', () => {
+    const ratio = inkCoverage(
+      [decal({ u: 0, v: 0, width: 0.2, height: 0.2 }), decal({ id: 'd2', u: 0, v: 0, width: 0.2, height: 0.2 })],
+      { left: 1000 },
+    );
+    expect(ratio).toBeCloseTo(0.04, 2);
+  });
+
+  it('按面面积加权：大面上的图案占比更重', () => {
+    const decals = [
+      decal({ u: 0, v: 0, width: 0.5, height: 0.5, surface: 'left' }),
+      decal({ id: 'd2', u: 0, v: 0, width: 0.1, height: 0.1, surface: 'hood' }),
+    ];
+    const bigLeft = inkCoverage(decals, { left: 5000, hood: 1000 });
+    const bigHood = inkCoverage(decals, { left: 1000, hood: 5000 });
+    expect(bigLeft).toBeGreaterThan(bigHood);
+  });
+
+  it('面权重：实测尺寸优先，其次板件尺寸', () => {
+    const weights = surfaceWeights({
+      surfaceSizes: { left: { widthMm: 4000, heightMm: 1000 } },
+      panels: [panel([0, 1])],
+    });
+    expect(weights.left).toBe(4_000_000);
+    expect(weights.hood).toBeUndefined();
+  });
+
+  it('留白 ≥60% → pass；45% → warn', () => {
+    const sparse = runPreflight(base({ decals: [decal({ u: 0, v: 0, width: 0.4, height: 0.4 })] }));
+    expect(pick(sparse, 'white-space').level).toBe('pass');
+
+    const busy = runPreflight(
+      base({
+        decals: [
+          decal({ u: 0.2, v: 0.2, width: 0.8, height: 0.5 }),
+          decal({ id: 'd2', u: -0.2, v: -0.2, width: 0.8, height: 0.5 }),
+        ],
+      }),
+    );
+    const item = pick(busy, 'white-space');
+    expect(item.level).toBe('warn');
+    expect(item.title).toMatch(/不足 60%|只剩/);
   });
 });
