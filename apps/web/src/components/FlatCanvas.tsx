@@ -13,6 +13,15 @@ import {
   type SurfaceId,
   type VehicleSpec,
 } from '@tokusya/shared';
+import {
+  canvasToUnit,
+  frontAtRight as frontAtRightOf,
+  frontSignForNormal,
+  panelBox,
+  paintXToPx,
+  surfaceUToCanvas,
+  unitToCanvas,
+} from '../studio/flatMirror';
 
 interface Props {
   design: DesignDoc;
@@ -43,10 +52,24 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<Array<[number, number]> | null>(null);
   const [redoStack, setRedoStack] = useState<Stroke[]>([]);
+  /** 画布镜像：只翻转显示方向，不改板件数据、不改打印 */
+  const [mirror, setMirror] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const spec = vehicle.surfaces[surface];
   const widthMm = spec.extent[0] * 1000;
   const heightMm = spec.extent[1] * 1000;
+  /**
+   * 侧面 u+ 是否指向车头：3D 帧里 right 轴 = (−n_z, 0, n_x)，故 right.z = −normal.x。
+   * 左侧面 normal.x=−1 → u+ 指车头；右侧面相反。非侧面为 0（不适用“车头在左/右”）。
+   */
+  const frontSign = frontSignForNormal(spec.normal[0]);
+  /** 当前显示下，车头是否在画布右侧 */
+  const frontAtRight = frontAtRightOf(frontSign, mirror);
+
+  /** 面内坐标（−0.5..0.5）→ 画布横向百分比 */
+  const xPct = (u: number) => surfaceUToCanvas(u, mirror) * 100;
+  /** 面内比例（0..1，与板件 uRange 同尺度）→ 画布横向百分比 */
+  const xPctUnit = (x: number) => unitToCanvas(x, mirror) * 100;
 
   const decals = useMemo(
     () => design.decals.filter((d) => d.surface === surface),
@@ -91,14 +114,15 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
       ctx.lineWidth = Math.max(1, stroke.width * w);
       ctx.beginPath();
       stroke.points.forEach(([px, py], index) => {
-        const x = px * w;
+        // 笔画按面内比例存储，镜像只影响画到哪里
+        const x = paintXToPx(px, w, mirror);
         const y = py * h;
         if (index === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
       if (stroke.points.length === 1) {
         const [px, py] = stroke.points[0];
-        ctx.lineTo(px * w + 0.01, py * h);
+        ctx.lineTo(paintXToPx(px, w, mirror) + 0.01, py * h);
       }
       ctx.stroke();
     };
@@ -106,7 +130,7 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
     strokes.forEach(paintStroke);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-  }, [strokes, surface, widthMm, heightMm]);
+  }, [strokes, surface, widthMm, heightMm, mirror]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -123,8 +147,10 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
   const normPoint = (event: React.PointerEvent): [number, number] => {
     const rect = hostRef.current?.getBoundingClientRect();
     if (!rect) return [0, 0];
+    const x = clamp((event.clientX - rect.left) / rect.width, 0, 1);
     return [
-      clamp((event.clientX - rect.left) / rect.width, 0, 1),
+      // 写回数据的始终是面内比例，镜像只影响显示
+      canvasToUnit(x, mirror),
       clamp((event.clientY - rect.top) / rect.height, 0, 1),
     ];
   };
@@ -141,9 +167,10 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
     ctx.globalAlpha = brushOpacity;
     ctx.strokeStyle = color;
     ctx.lineWidth = Math.max(1, brushSize * w);
+    const dx = (x: number) => paintXToPx(x, w, mirror);
     ctx.beginPath();
-    ctx.moveTo(from[0] * w, from[1] * h);
-    ctx.lineTo(to[0] * w + 0.01, to[1] * h);
+    ctx.moveTo(dx(from[0]), from[1] * h);
+    ctx.lineTo(dx(to[0]) + 0.01, to[1] * h);
     ctx.stroke();
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -159,7 +186,7 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
     const u0 = anchor.u;
     const v0 = anchor.v;
     const move = (ev: PointerEvent) => {
-      const du = (ev.clientX - startX) / rect.width;
+      const du = ((ev.clientX - startX) / rect.width) * (mirror ? -1 : 1);
       const dv = -(ev.clientY - startY) / rect.height;
       onPatch({
         anchors: (design.anchors ?? []).map((a) =>
@@ -324,7 +351,8 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
     const startV = decal.v;
 
     const move = (ev: PointerEvent) => {
-      const du = (ev.clientX - startX) / rect.width;
+      // 镜像显示时，鼠标向右对应 u 变小
+      const du = ((ev.clientX - startX) / rect.width) * (mirror ? -1 : 1);
       const dv = -(ev.clientY - startY) / rect.height;
       updateDecal(decal.id, { u: clamp(startU + du, -0.6, 0.6), v: clamp(startV + dv, -0.6, 0.6) });
     };
@@ -346,7 +374,7 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
     const startW = decal.width;
 
     const move = (ev: PointerEvent) => {
-      const delta = ((ev.clientX - startX) / rect.width) * 2;
+      const delta = ((ev.clientX - startX) / rect.width) * 2 * (mirror ? -1 : 1);
       const next = clamp(startW + delta, 0.05, 1.4);
       updateDecal(decal.id, { width: next, height: next });
     };
@@ -415,6 +443,18 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
           <button className={mode === 'cut' ? 'active' : ''} onClick={() => setMode('cut')}>
             ✂ 刀线
           </button>
+          <button
+            className={mirror ? 'active' : ''}
+            onClick={() => setMirror((m) => !m)}
+            title="只翻转画布显示方向：板件数据、贴花坐标与打印文件都不变"
+          >
+            ⇄ 镜像
+          </button>
+          {frontSign !== 0 && (
+            <span style={{ fontSize: 11, color: 'var(--text-3)' }}>
+              车头在{frontAtRight ? '右' : '左'}
+            </span>
+          )}
           <input type="color" value={color} onChange={(e) => setColor(e.target.value)} title="颜色" />
           <label>
             粗细
@@ -493,9 +533,9 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
                       key={panel.id}
                       className="flat-panel"
                       style={{
-                        left: `${Math.min(u0, u1) * 100}%`,
+                        left: `${panelBox([u0, u1], mirror).leftPct}%`,
                         top: `${Math.min(v0, v1) * 100}%`,
-                        width: `${Math.abs(u1 - u0) * 100}%`,
+                        width: `${panelBox([u0, u1], mirror).widthPct}%`,
                         height: `${Math.abs(v1 - v0) * 100}%`,
                       }}
                     >
@@ -506,7 +546,10 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
                       {panel.referencePoints.map((point) => (
                         <i
                           key={point.label}
-                          style={{ left: `${point.u * 100}%`, top: `${point.v * 100}%` }}
+                          style={{
+                            left: `${(mirror ? 1 - point.u : point.u) * 100}%`,
+                            top: `${point.v * 100}%`,
+                          }}
                           title={point.label}
                         />
                       ))}
@@ -519,7 +562,7 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
                   key={anchor.id}
                   className={`flat-anchor ${mode === 'select' ? 'draggable' : ''}`}
                   style={{
-                    left: `${(anchor.u + 0.5) * 100}%`,
+                    left: `${xPct(anchor.u)}%`,
                     top: `${(0.5 - anchor.v) * 100}%`,
                     pointerEvents: mode === 'select' ? 'auto' : 'none',
                   }}
@@ -551,7 +594,7 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
                   key={decal.id}
                   className={`flat-decal ${selectedDecal === decal.id ? 'active' : ''}`}
                   style={{
-                    left: `${(decal.u + 0.5) * 100}%`,
+                    left: `${xPct(decal.u)}%`,
                     top: `${(0.5 - decal.v) * 100}%`,
                     width: `${decal.width * 100}%`,
                     height: `${decal.height * 100}%`,
@@ -584,7 +627,9 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
                 {cutPaths.map((path) => (
                   <polyline
                     key={path.id}
-                    points={path.points.map(([x, y]) => `${(x * widthMm).toFixed(1)},${(y * heightMm).toFixed(1)}`).join(' ')}
+                    points={path.points
+                      .map(([x, y]) => `${((mirror ? 1 - x : x) * widthMm).toFixed(1)},${(y * heightMm).toFixed(1)}`)
+                      .join(' ')}
                     fill="none"
                     stroke={path.color}
                     strokeWidth={2}
@@ -594,7 +639,9 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
                 ))}
                 {cutDraft && cutDraft.length > 1 && (
                   <polyline
-                    points={cutDraft.map(([x, y]) => `${(x * widthMm).toFixed(1)},${(y * heightMm).toFixed(1)}`).join(' ')}
+                    points={cutDraft
+                      .map(([x, y]) => `${((mirror ? 1 - x : x) * widthMm).toFixed(1)},${(y * heightMm).toFixed(1)}`)
+                      .join(' ')}
                     fill="none"
                     stroke="#e5322d"
                     strokeWidth={2}
@@ -620,7 +667,7 @@ export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, 
           </div>
 
       <div className="flat-hint">
-            选择：拖动/滚轮缩放/手柄等比　｜　画笔：按住涂抹　｜　刀线：拖出折线（施工按线裁切），红虚线会印到 1:1 分块页
+            选择：拖动/滚轮缩放/手柄等比　｜　画笔：按住涂抹　｜　刀线：拖出折线（施工按线裁切），红虚线会印到 1:1 分块页　｜　镜像：仅切换画布朝向，不改数据与打印
           </div>
         </div>
 
