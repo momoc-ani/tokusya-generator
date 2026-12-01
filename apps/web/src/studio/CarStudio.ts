@@ -9,6 +9,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { USDZLoader } from 'three/addons/loaders/USDZLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { anchorFromHit } from './anchorMath';
 import {
   constrainToProbePlane,
   intersectRayPlane,
@@ -54,6 +55,7 @@ export class CarStudio {
   private anchorRoot = new THREE.Group();
   private helpers = new THREE.Group();
   private probeRoot = new THREE.Group();
+  private commentRoot = new THREE.Group();
   private probeDrag: {
     key: string;
     dir: THREE.Vector3;
@@ -110,7 +112,7 @@ export class CarStudio {
 
     this.scene.background = new THREE.Color(0x0b0d11);
     this.scene.fog = new THREE.Fog(0x0b0d11, 26, 60);
-    this.scene.add(this.carRoot, this.decalRoot, this.anchorRoot, this.helpers, this.probeRoot);
+    this.scene.add(this.carRoot, this.decalRoot, this.anchorRoot, this.helpers, this.probeRoot, this.commentRoot);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -890,6 +892,84 @@ export class CarStudio {
       g.add(label);
       this.anchorRoot.add(g);
     }
+  }
+
+  /**
+   * 屏幕点 → 面内锚点（分享页批注用）。
+   * 命中车身→挑法线最贴合的面帧→把命中点投到该帧的 u/v；不落在面框内则返回 null。
+   */
+  anchorFromScreen(clientX: number, clientY: number): { surface: SurfaceId; u: number; v: number } | null {
+    const el = this.renderer.domElement;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, this.camera);
+    const hits = raycaster.intersectObjects(this.bodyMeshes, false);
+    const hit = hits[0];
+    if (!hit || !hit.face) return null;
+
+    const faceNormal = hit.face.normal
+      .clone()
+      .applyMatrix3(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld))
+      .normalize();
+
+    const frames = [...this.frames.entries()].map(([surface, frame]) => ({
+      surface,
+      origin: [frame.origin.x, frame.origin.y, frame.origin.z] as [number, number, number],
+      right: [frame.right.x, frame.right.y, frame.right.z] as [number, number, number],
+      up: [frame.up.x, frame.up.y, frame.up.z] as [number, number, number],
+      normal: [frame.normal.x, frame.normal.y, frame.normal.z] as [number, number, number],
+      width: frame.width,
+      height: frame.height,
+    }));
+    const picked = anchorFromHit([hit.point.x, hit.point.y, hit.point.z], [faceNormal.x, faceNormal.y, faceNormal.z], frames);
+    if (!picked) return null;
+    return { surface: picked.surface as SurfaceId, u: picked.u, v: picked.v };
+  }
+
+  /** 批注编号标记：粉色圆牌，与青色十字锚点区分开 */
+  applyCommentPins(pins: Array<{ surface: SurfaceId; u: number; v: number; index: number }>) {
+    this.clearGroup(this.commentRoot);
+    for (const pin of pins) {
+      const frame = this.frames.get(pin.surface);
+      if (!frame) continue;
+      const point = frame.origin
+        .clone()
+        .addScaledVector(frame.normal, 0.02)
+        .addScaledVector(frame.right, pin.u * frame.width)
+        .addScaledVector(frame.up, pin.v * frame.height);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 128;
+      const ctx = canvas.getContext('2d')!;
+      ctx.beginPath();
+      ctx.arc(60, 56, 44, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,79,163,0.92)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 8;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 58px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(pin.index), 60, 58);
+
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false }),
+      );
+      sprite.position.copy(point);
+      sprite.scale.setScalar(0.19);
+      this.commentRoot.add(sprite);
+    }
+  }
+
+  setCommentPinsVisible(visible: boolean) {
+    this.commentRoot.visible = visible;
   }
 
   setAnchorsVisible(visible: boolean) {

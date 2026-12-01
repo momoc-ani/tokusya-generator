@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { clampAnchorCoord } from '@tokusya/shared';
 import { DATA_DIR } from './store';
 
 /**
@@ -158,7 +159,9 @@ export function makeShareStore(dir: string = DATA_DIR) {
         author: (input.author ?? '').trim().slice(0, 24) || '访客',
         body,
         createdAt: now.toISOString(),
-        anchor: input.anchor,
+        anchor: input.anchor
+          ? { surface: input.anchor.surface, u: clampAnchorCoord(input.anchor.u), v: clampAnchorCoord(input.anchor.v) }
+          : undefined,
       };
       data.comments.push(comment);
       write(data);

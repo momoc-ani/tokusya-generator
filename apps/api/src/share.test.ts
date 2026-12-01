@@ -118,6 +118,18 @@ describe('分享存储', () => {
     expect(second!.createdAt).toBe('2026-01-01T02:00:00.000Z');
   });
 
+  it('锚点批注：坐标夹到 ±0.55 后落盘，未给锚点则不带字段', () => {
+    const { store } = tmpStore();
+    const s = store.create('d1', {});
+    const withAnchor = store.addComment(s.token, {
+      body: '这里往后 2cm',
+      anchor: { surface: 'left', u: 0.91, v: -0.42 },
+    });
+    expect(withAnchor!.anchor).toEqual({ surface: 'left', u: 0.55, v: -0.42 });
+    const plain = store.addComment(s.token, { body: '整体不错' });
+    expect(plain!.anchor).toBeUndefined();
+  });
+
   it('落盘可重载：新实例能读到旧链接与批注', () => {
     const { dir, store } = tmpStore();
     const s = store.create('d1', { designName: '遐蝶', expiresInDays: 3 });

@@ -32,7 +32,8 @@ export type ShareComment = {
   author: string;
   body: string;
   createdAt: string;
-  anchor?: { surface: string; u: number; v: number };
+  /** 面内锚点（原点在面中心，±0.5 覆盖整面） */
+  anchor?: { surface: SurfaceId; u: number; v: number };
 };
 
 export type ShareView = {

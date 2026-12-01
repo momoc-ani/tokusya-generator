@@ -14,6 +14,7 @@ import {
   MEDIA_CONTRACT_DOC,
   mirrorDecalsToOtherSide,
   hasMirroredCopy,
+  isValidAnchor,
   type ChatEvent,
   type ChatMetrics,
   type DesignDoc,
@@ -287,8 +288,15 @@ app.post('/api/share/:token/comments', async (req, reply) => {
   if (!record) return reply.code(404).send({ error: '分享链接不存在或已被撤销' });
   if (!isShareActive(record)) return reply.code(410).send({ error: '分享链接已过期或被撤销' });
   if (!record.allowComments) return reply.code(403).send({ error: '该分享未开放批注' });
-  const body = (req.body ?? {}) as { author?: string; body?: string; anchor?: ShareComment['anchor'] };
-  const comment = shareStore.addComment(token, { author: body.author, body: body.body ?? '', anchor: body.anchor });
+  const body = (req.body ?? {}) as { author?: string; body?: string; anchor?: unknown };
+  if (body.anchor !== undefined && !isValidAnchor(body.anchor)) {
+    return reply.code(400).send({ error: '锚点不合法：面必须存在，u/v 需在 ±0.6 内' });
+  }
+  const comment = shareStore.addComment(token, {
+    author: body.author,
+    body: body.body ?? '',
+    anchor: body.anchor as ShareComment['anchor'],
+  });
   if (!comment) return reply.code(400).send({ error: '批注内容为空' });
   return comment;
 });

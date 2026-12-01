@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { DesignDoc } from '@tokusya/shared';
+import { SURFACE_LABELS, describeAnchor, sortAnchored, type CommentAnchor, type DesignDoc } from '@tokusya/shared';
+import type { CarStudio } from '../studio/CarStudio';
 import { api, type ShareComment, type ShareView as ShareViewData } from '../api';
 import { findVehicle, useVehicles } from '../vehicles';
 import { Stage } from './Stage';
@@ -17,6 +18,9 @@ export function ShareView({ token }: { token: string }) {
   const [author, setAuthor] = useState(() => localStorage.getItem(AUTHOR_KEY) ?? '');
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [studio, setStudio] = useState<CarStudio | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [pending, setPending] = useState<CommentAnchor | null>(null);
   const { vehicles } = useVehicles();
 
   useEffect(() => {
@@ -42,6 +46,18 @@ export function ShareView({ token }: { token: string }) {
 
   const dims = data?.vehicle.dimensions;
 
+  /** 列表与车身标记共用一套顺序：带位置的按面从上到下，没位置的垫底 */
+  const ordered = useMemo(() => sortAnchored(comments), [comments]);
+
+  useEffect(() => {
+    if (!studio) return;
+    const pins = ordered
+      .map((c, i) => ({ c, i }))
+      .filter(({ c }) => c.anchor)
+      .map(({ c, i }) => ({ surface: c.anchor!.surface, u: c.anchor!.u, v: c.anchor!.v, index: i + 1 }));
+    studio.applyCommentPins(pins);
+  }, [studio, ordered]);
+
   const submit = async () => {
     if (!data || !draft.trim() || sending) return;
     setSending(true);
@@ -50,6 +66,8 @@ export function ShareView({ token }: { token: string }) {
       const comment = await api.addShareComment(token, { author: author.trim(), body: draft });
       setComments((prev) => [...prev, comment]);
       setDraft('');
+      setPending(null);
+      setPicking(false);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -95,11 +113,47 @@ export function ShareView({ token }: { token: string }) {
         <Stage
           design={design}
           vehicle={vehicle}
-          onStudio={() => {}}
+          onStudio={setStudio}
           onCameraChange={() => {}}
           showAnchors={false}
           showGrid={false}
         />
+        {picking && (
+          <div
+            className="share-pick-layer"
+            onClick={(e) => {
+              const hit = studio?.anchorFromScreen(e.clientX, e.clientY);
+              if (hit) {
+                setPending(hit);
+                setPicking(false);
+              } else {
+                setError('这一下没点到车身，再试一次（避开玻璃和地面）');
+              }
+            }}
+          />
+        )}
+      </div>
+
+      <div className="share-pick-bar">
+        {picking ? (
+          <span>在车身上点一下要批注的位置…</span>
+        ) : pending ? (
+          <span>
+            已锚定：<b>{describeAnchor(pending, SURFACE_LABELS[pending.surface])}</b>
+          </span>
+        ) : (
+          <span className="share-hint">想指定位置？点「在车身上选位置」再点车。</span>
+        )}
+        {!picking && (
+          <button className="ghost-btn" onClick={() => { setPicking(true); setError(''); }}>
+            {pending ? '重新选位置' : '在车身上选位置'}
+          </button>
+        )}
+        {pending && !picking && (
+          <button className="ghost-btn" onClick={() => setPending(null)}>
+            清除
+          </button>
+        )}
       </div>
 
       <section className="share-block">
@@ -134,10 +188,15 @@ export function ShareView({ token }: { token: string }) {
         <h2>批注 {comments.length > 0 && <span className="pill">{comments.length}</span>}</h2>
         {comments.length === 0 && <p className="share-hint">还没有批注。</p>}
         <ul className="share-comments">
-          {comments.map((c) => (
+          {ordered.map((c, i) => (
             <li key={c.id}>
-              <b>{c.author}</b>
+              <b>{i + 1}. {c.author}</b>
               <span className="share-time">{new Date(c.createdAt).toLocaleString('zh-CN')}</span>
+              {c.anchor && (
+                <span className="share-anchor">
+                  {describeAnchor(c.anchor, SURFACE_LABELS[c.anchor.surface] ?? c.anchor.surface)}
+                </span>
+              )}
               <p>{c.body}</p>
             </li>
           ))}
@@ -154,7 +213,7 @@ export function ShareView({ token }: { token: string }) {
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="想改哪里？例如「前门角色再往后 2cm」"
+              placeholder={pending ? '说说这个位置怎么改，例如「角色再往后 2cm」' : '想改哪里？例如「前门角色再往后 2cm」'}
               maxLength={500}
               rows={3}
             />
