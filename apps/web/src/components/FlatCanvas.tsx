@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   SURFACE_LABELS,
+  defaultAnchorsForSurface,
   getVehicle,
+  type Anchor,
   type CutPath,
   type Decal,
   type DesignDoc,
@@ -142,6 +144,49 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
     ctx.stroke();
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+  };
+
+  const startAnchorDrag = (event: React.PointerEvent, anchor: Anchor) => {
+    if (mode !== 'select') return;
+    event.stopPropagation();
+    const rect = hostRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const u0 = anchor.u;
+    const v0 = anchor.v;
+    const move = (ev: PointerEvent) => {
+      const du = (ev.clientX - startX) / rect.width;
+      const dv = -(ev.clientY - startY) / rect.height;
+      onPatch({
+        anchors: (design.anchors ?? []).map((a) =>
+          a.id === anchor.id ? { ...a, u: clamp(u0 + du, -0.6, 0.6), v: clamp(v0 + dv, -0.6, 0.6) } : a,
+        ),
+      });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const addAnchor = () => {
+    const used = new Set(anchors.map((a) => a.label));
+    const label = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].find((l) => !used.has(l)) ?? `P${anchors.length + 1}`;
+    onPatch({
+      anchors: [
+        ...(design.anchors ?? []),
+        { id: `anc_${Math.random().toString(36).slice(2, 10)}`, surface, label, u: 0, v: 0 },
+      ],
+    });
+  };
+
+  const resetAnchors = () => {
+    onPatch({
+      anchors: [...(design.anchors ?? []).filter((a) => a.surface !== surface), ...defaultAnchorsForSurface(surface)],
+    });
   };
 
   const startPaint = (event: React.PointerEvent) => {
@@ -401,6 +446,12 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
           <button onClick={clearStrokes} disabled={!strokes.length}>
             清空
           </button>
+          <button onClick={addAnchor} disabled={mode !== 'select'}>
+            ＋锚点
+          </button>
+          <button onClick={resetAnchors} disabled={mode !== 'select'}>
+            四角默认
+          </button>
           <button
             onClick={() => {
               const remaining = (design.cutPaths ?? []).filter((c) => c.surface !== surface);
@@ -433,16 +484,32 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
               {anchors.map((anchor) => (
                 <div
                   key={anchor.id}
-                  className="flat-anchor"
+                  className={`flat-anchor ${mode === 'select' ? 'draggable' : ''}`}
                   style={{
                     left: `${(anchor.u + 0.5) * 100}%`,
                     top: `${(0.5 - anchor.v) * 100}%`,
+                    pointerEvents: mode === 'select' ? 'auto' : 'none',
                   }}
+                  onPointerDown={(e) => startAnchorDrag(e, anchor)}
+                  title={`${anchor.label}：拖动可调，坐标即打印基准`}
                 >
                   <span>{anchor.label}</span>
                   <small>
                     {(anchor.u * widthMm).toFixed(0)}, {(anchor.v * heightMm).toFixed(0)}
                   </small>
+                  {mode === 'select' && (
+                    <button
+                      className="flat-anchor-del"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPatch({ anchors: (design.anchors ?? []).filter((a) => a.id !== anchor.id) });
+                      }}
+                      title="删除该锚点"
+                    >
+                      ×
+                    </button>
+                  )}
                 </div>
               ))}
 

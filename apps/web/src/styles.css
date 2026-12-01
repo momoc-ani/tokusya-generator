@@ -1962,3 +1962,27 @@ select.vehicle {
   z-index: 3;
   pointer-events: none;
 }
+
+.flat-anchor.draggable {
+  cursor: grab;
+}
+
+.flat-anchor.draggable:active {
+  cursor: grabbing;
+}
+
+.flat-anchor-del {
+  position: absolute;
+  left: 16px;
+  top: -14px;
+  width: 14px;
+  height: 14px;
+  line-height: 12px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(229, 50, 45, 0.5);
+  background: rgba(12, 16, 22, 0.9);
+  color: #ff8b86;
+  font-size: 11px;
+  cursor: pointer;
+}

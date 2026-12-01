@@ -119,7 +119,13 @@ export function computeSheetFrame(
   const realHmm = size.heightMm;
   const raw = Math.min(1, usableW / realWmm, usableH / realHmm) * design.print.scaleFactor;
   const scale = Math.max(0.02, Math.min(1, raw));
-  const anchorSpacingMm = 0.92 * realWmm * scale;
+
+  // A–B 间距按真实锚点算，锚点可调后基准必须跟着变；没有锚点才退回 0.92 满幅
+  const surfaceAnchors = (design.anchors ?? []).filter((a) => a.surface === surface);
+  const anchorA = surfaceAnchors.find((a) => a.label === 'A');
+  const anchorB = surfaceAnchors.find((a) => a.label === 'B');
+  const spacingRatio = anchorA && anchorB ? Math.abs(anchorA.u - anchorB.u) : 0.92;
+  const anchorSpacingMm = spacingRatio * realWmm * scale;
   return {
     paperW: paper.w,
     paperH: paper.h,
