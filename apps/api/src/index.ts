@@ -64,6 +64,7 @@ import { listVehicleDrafts, resolveModelPath, saveVehicleDraft, updateDraftSpec 
 import { adoptDraft, draftToVehicleSpec, listRegistry, removeFromRegistry } from './calibration/registry';
 import { probePoints, type ProbeRequest } from './calibration/probe';
 import { listAllVehicles, resolveVehicle } from './vehicles';
+import { cancelJob, enqueueJob, getJob, jobSummary, listJobs, retryJob } from './jobs';
 import { buildPhotoDraft, findPanel, resolvePanelSize } from './photo/draft';
 import { findBuiltinPattern } from './ai/tools';
 import { mapPhotoPoint, quadCenter } from './photo/frame';
@@ -806,6 +807,54 @@ app.delete('/api/designs/:id/color-samples/:sampleId', async (req, reply) => {
     updatedAt: new Date().toISOString(),
   };
   return persistDesign(next);
+});
+
+/* --------------------------------- 任务队列 --------------------------------- */
+
+/** 提交任务：返回 job，界面轮询进度 */
+app.post('/api/jobs', async (req, reply) => {
+  const body = (req.body ?? {}) as {
+    type?: 'nest' | 'panels' | 'tiles';
+    designId?: string;
+    params?: Record<string, unknown>;
+  };
+  if (!body.type) return reply.code(400).send({ error: '缺少任务类型' });
+  if (!body.designId) return reply.code(400).send({ error: '缺少设计稿 id' });
+  if (!['nest', 'panels', 'tiles'].includes(body.type)) {
+    return reply.code(400).send({ error: '未知任务类型' });
+  }
+  const design = getDesign(body.designId);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  const job = enqueueJob({
+    type: body.type,
+    designId: design.id,
+    designName: design.name,
+    params: body.params,
+  });
+  return { job, summary: jobSummary() };
+});
+
+app.get('/api/jobs', async () => ({ jobs: listJobs(), summary: jobSummary() }));
+
+app.get('/api/jobs/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const job = getJob(id);
+  if (!job) return reply.code(404).send({ error: '任务不存在' });
+  return job;
+});
+
+app.post('/api/jobs/:id/cancel', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const job = cancelJob(id);
+  if (!job) return reply.code(404).send({ error: '任务不存在' });
+  return { job, summary: jobSummary() };
+});
+
+app.post('/api/jobs/:id/retry', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const job = retryJob(id);
+  if (!job) return reply.code(404).send({ error: '任务不存在' });
+  return { job, summary: jobSummary() };
 });
 
 /* --------------------------------- 供应商 --------------------------------- */

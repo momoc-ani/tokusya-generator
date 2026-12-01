@@ -656,14 +656,34 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
                 className="text-btn"
                 onClick={async () => {
                   try {
-                    const res = await api.printNest(design.id, { rollWidthMm: rollWidth, gapMm: 20 });
-                    setNest(res);
+                    // 走任务队列：提交即返回，下面轮询到完成再显示结果
+                    const { job } = await api.enqueueJob({
+                      type: 'nest',
+                      designId: design.id,
+                      params: { rollWidthMm: rollWidth, gapMm: 20 },
+                    });
+                    setNest(null);
+                    onError(`已加入队列（${job.id.slice(0, 10)}）`);
+                    const poll = window.setInterval(async () => {
+                      try {
+                        const current = await api.getJob(job.id);
+                        if (current.status === 'done' && current.result?.data) {
+                          window.clearInterval(poll);
+                          setNest(current.result.data as Awaited<ReturnType<typeof api.printNest>>);
+                        } else if (current.status === 'error' || current.status === 'canceled') {
+                          window.clearInterval(poll);
+                          onError(current.error ?? '任务已取消');
+                        }
+                      } catch {
+                        window.clearInterval(poll);
+                      }
+                    }, 700);
                   } catch (err) {
                     onError((err as Error).message);
                   }
                 }}
               >
-                生成排版
+                提交排版任务
               </button>
             </div>
             {nest ? (

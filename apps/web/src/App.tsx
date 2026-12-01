@@ -26,6 +26,7 @@ import { PatchyModal } from './components/PatchyModal';
 import { RetargetModal } from './components/RetargetModal';
 import { PhotoDraftModal } from './components/PhotoDraftModal';
 import { ViewsModal } from './components/ViewsModal';
+import { JobsModal } from './components/JobsModal';
 import type { CarStudio } from './studio/CarStudio';
 
 const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
@@ -54,6 +55,7 @@ export default function App() {
     | 'retarget'
     | 'photo'
     | 'views'
+    | 'jobs'
     | null
   >(null);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
@@ -311,6 +313,9 @@ export default function App() {
         <button className="ghost-btn" onClick={() => setModal('media')}>
           素材中心
         </button>
+        <button className="ghost-btn" onClick={() => setModal('jobs')} title="卷材排版 / 板件出图 等任务排队与状态">
+          任务队列
+        </button>
         <button className="ghost-btn" onClick={() => setModal('print')}>
           打印校验
         </button>
@@ -471,6 +476,10 @@ export default function App() {
           onApply={applyMedia}
           onError={(message) => notify(message, true)}
         />
+      )}
+
+      {modal === 'jobs' && (
+        <JobsModal onClose={() => setModal(null)} onError={(message) => notify(message, true)} />
       )}
 
       {modal === 'print' && (

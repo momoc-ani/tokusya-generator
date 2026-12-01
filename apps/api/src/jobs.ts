@@ -1,0 +1,215 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  pickNextJob,
+  queueSummary,
+  withQueuePositions,
+  type JobRecord,
+  type JobStatus,
+  type JobType,
+} from '@tokusya/shared';
+import { DATA_DIR, newId } from './store';
+import { exportNestSheet, exportPanelSheets, exportTiledSheets } from './media/print';
+import { resolveVehicle } from './vehicles';
+import { getDesign } from './store';
+
+/**
+ * 任务队列：持久化到 data/jobs.json，单并发执行。
+ *
+ * 单并发是刻意的：门店机器要么在跑排版、要么在出图，同时跑只会抢 IO/显存。
+ * 进程重启后 queued 任务会重新入列，running 任务标成 error（上次没跑完）。
+ */
+
+const JOB_FILE = path.join(DATA_DIR, 'jobs.json');
+const MAX_JOBS = 200;
+const CONCURRENCY = 1;
+
+interface RunnerResult {
+  url?: string;
+  summary?: string;
+  data?: unknown;
+}
+
+type Runner = (job: JobRecord) => Promise<RunnerResult>;
+
+function loadJobs(): JobRecord[] {
+  try {
+    if (!fs.existsSync(JOB_FILE)) return [];
+    const raw = JSON.parse(fs.readFileSync(JOB_FILE, 'utf8')) as JobRecord[];
+    if (!Array.isArray(raw)) return [];
+    // 上次进程没跑完的 running 任务，标记失败，避免永远卡住
+    return raw.map((job) =>
+      job.status === 'running'
+        ? { ...job, status: 'error' as JobStatus, error: '服务重启，任务中断', finishedAt: new Date().toISOString() }
+        : job,
+    );
+  } catch {
+    return [];
+  }
+}
+
+let jobs: JobRecord[] = loadJobs();
+let running = 0;
+
+function persist() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const trimmed = [...jobs]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, MAX_JOBS);
+    fs.writeFileSync(JOB_FILE, JSON.stringify(trimmed, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[jobs] 持久化失败', (err as Error).message);
+  }
+}
+
+const runners: Record<JobType, Runner> = {
+  /** 卷材排版 */
+  nest: async (job) => {
+    const design = getDesign(job.designId);
+    if (!design) throw new Error('设计稿不存在');
+    const vehicle = resolveVehicle(design.vehicleId);
+    const layout = await exportNestSheet(design, vehicle, {
+      rollWidthMm: Number(job.params.rollWidthMm ?? 1520),
+      gapMm: Number(job.params.gapMm ?? 20),
+    });
+    return {
+      url: layout.url,
+      summary: `用料 ${layout.rollLengthMm}mm · 利用率 ${Math.round(layout.utilization * 100)}% · ${layout.pieces.length} 片`,
+      data: layout,
+    };
+  },
+  /** 板件逐块出图 */
+  panels: async (job) => {
+    const design = getDesign(job.designId);
+    if (!design) throw new Error('设计稿不存在');
+    const vehicle = resolveVehicle(design.vehicleId);
+    const manifest = await exportPanelSheets(design, vehicle);
+    return {
+      url: manifest.panels[0]?.url,
+      summary: `${manifest.panels.length} 块板件 · 校验码 ${manifest.code}`,
+      data: manifest,
+    };
+  },
+  /** 1:1 分块 */
+  tiles: async (job) => {
+    const design = getDesign(job.designId);
+    if (!design) throw new Error('设计稿不存在');
+    const vehicle = resolveVehicle(design.vehicleId);
+    const manifest = await exportTiledSheets(design, vehicle, String(job.params.paper ?? 'A1'));
+    return {
+      url: manifest.surfaces[0]?.tiles?.[0]?.url,
+      summary: `${manifest.surfaces.length} 个面 · 校验码 ${manifest.code}`,
+      data: manifest,
+    };
+  },
+};
+
+function update(jobId: string, patch: Partial<JobRecord>) {
+  jobs = jobs.map((job) => (job.id === jobId ? { ...job, ...patch } : job));
+  persist();
+}
+
+/** 调度：有空位就取下一个 queued 任务执行 */
+function pump() {
+  while (running < CONCURRENCY) {
+    const next = pickNextJob(jobs);
+    if (!next) return;
+    running += 1;
+    // 让出一拍再启动：enqueue 能先返回、界面才看得到「排队中 第 N 位」
+    setTimeout(() => {
+      void runJob(next);
+    }, 0);
+    return;
+  }
+}
+
+async function runJob(job: JobRecord) {
+  const startedAt = new Date().toISOString();
+  update(job.id, { status: 'running', startedAt, progress: 5, message: '开始执行' });
+  try {
+    const runner = runners[job.type];
+    if (!runner) throw new Error(`未知任务类型：${job.type}`);
+    update(job.id, { progress: 30, message: '生成中' });
+    const result = await runner(job);
+    update(job.id, {
+      status: 'done',
+      progress: 100,
+      finishedAt: new Date().toISOString(),
+      message: result.summary,
+      result,
+    });
+  } catch (err) {
+    update(job.id, {
+      status: 'error',
+      finishedAt: new Date().toISOString(),
+      message: '执行失败',
+      error: (err as Error).message,
+    });
+  } finally {
+    running -= 1;
+    pump();
+  }
+}
+
+export interface EnqueueInput {
+  type: JobType;
+  designId: string;
+  designName?: string;
+  params?: Record<string, unknown>;
+}
+
+/** 提交任务：入队后立刻返回，界面轮询列表看进度 */
+export function enqueueJob(input: EnqueueInput): JobRecord {
+  const job: JobRecord = {
+    id: newId('job_'),
+    type: input.type,
+    designId: input.designId,
+    designName: input.designName,
+    params: input.params ?? {},
+    status: 'queued',
+    progress: 0,
+    createdAt: new Date().toISOString(),
+  };
+  jobs = [...jobs, job];
+  persist();
+  pump();
+  return job;
+}
+
+export function listJobs(): JobRecord[] {
+  return withQueuePositions([...jobs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+}
+
+export function getJob(id: string): JobRecord | undefined {
+  return listJobs().find((job) => job.id === id);
+}
+
+export function jobSummary() {
+  return queueSummary(jobs);
+}
+
+/** 取消：排队中直接取消；执行中只能标记，等当前步骤跑完后不再推进 */
+export function cancelJob(id: string): JobRecord | undefined {
+  const job = jobs.find((row) => row.id === id);
+  if (!job) return undefined;
+  if (job.status !== 'queued' && job.status !== 'running') return job;
+  update(id, {
+    status: 'canceled',
+    finishedAt: new Date().toISOString(),
+    message: '已取消',
+  });
+  return getJob(id);
+}
+
+/** 失败/取消的任务重试：复制参数重新入队 */
+export function retryJob(id: string): JobRecord | undefined {
+  const job = jobs.find((row) => row.id === id);
+  if (!job) return undefined;
+  return enqueueJob({
+    type: job.type,
+    designId: job.designId,
+    designName: job.designName,
+    params: job.params,
+  });
+}

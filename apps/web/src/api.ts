@@ -1,3 +1,4 @@
+import type { JobRecord } from '@tokusya/shared';
 import type {
   AiEngineConfig,
   ConversationMessage,
@@ -165,6 +166,23 @@ export const api = {
         decals: Array<{ id: string; name: string }>;
       }>;
     }>(`/api/designs/${id}/print/panels`, { method: 'POST' }),
+  listJobs: () =>
+    request<{ jobs: JobRecord[]; summary: Record<string, number> }>('/api/jobs'),
+
+  enqueueJob: (body: { type: 'nest' | 'panels' | 'tiles'; designId: string; params?: Record<string, unknown> }) =>
+    request<{ job: JobRecord; summary: Record<string, number> }>('/api/jobs', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getJob: (id: string) => request<JobRecord>(`/api/jobs/${id}`),
+
+  cancelJob: (id: string) =>
+    request<{ job: JobRecord; summary: Record<string, number> }>(`/api/jobs/${id}/cancel`, { method: 'POST' }),
+
+  retryJob: (id: string) =>
+    request<{ job: JobRecord; summary: Record<string, number> }>(`/api/jobs/${id}/retry`, { method: 'POST' }),
+
   printNest: (id: string, body: { rollWidthMm?: number; gapMm?: number }) =>
     request<{
       code: string;
