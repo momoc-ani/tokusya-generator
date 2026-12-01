@@ -1,3 +1,4 @@
 export * from './types';
 export * from './vehicles';export * from './retarget';
 export * from './mirror';
+export * from './seams';

@@ -13,6 +13,7 @@ import {
 } from '@tokusya/shared';
 import { DATA_DIR, MEDIA_DIR, newId } from '../store';
 import { panelSizeFor } from '../photo/draft';
+import { findSeamCrossings, seamSide, seamsForPanel, type SeamCrossing } from '@tokusya/shared';
 
 const PRINT_DIR = path.join(DATA_DIR, 'prints');
 
@@ -801,6 +802,8 @@ export interface PanelManifest {
   vehicleName: string;
   paper: string;
   panels: PanelSheet[];
+  /** 跨缝拆片信息：每块缝的对位符号与两侧板件 */
+  seams: SeamCrossing[];
   warnings: string[];
 }
 
@@ -838,6 +841,7 @@ async function renderPanelSvg(
   vehicle: VehicleSpec,
   panel: PanelSpec,
   code: string,
+  allSeams: SeamCrossing[] = [],
 ): Promise<{ svg: string; sheet: Omit<PanelSheet, 'url'> }> {
   const real = panelRealSize(design, vehicle, panel, panel.surface);
   // 板件级回填：余量覆盖全局出血，偏移按 -x / -y 平移内容
@@ -919,6 +923,47 @@ async function renderPanelSvg(
     })
     .join('');
 
+  // 跨缝对位：本板件参与的缝，在靠缝的那条边上打一对 S 符号
+  const mySeams = seamsForPanel(allSeams, panel.id);
+  const seamMarkup = mySeams
+    .map((seam) => {
+      const side = seamSide(seam, panel.id);
+      if (!side) return '';
+      const atLeftEdge = side === 'B'; // B 侧板件在缝的右边，缝落在它的左边缘
+      const edgeX = atLeftEdge ? artX : artX + artW;
+      const inward = atLeftEdge ? 1 : -1;
+      const labelX = edgeX + inward * 14;
+      const ys = [artY + artH * 0.3, artY + artH * 0.7];
+      const ticks = ys
+        .map((y) => `<g>
+          <circle cx="${labelX.toFixed(2)}" cy="${y.toFixed(2)}" r="6" fill="#ffffff" stroke="#6b3fa0" stroke-width="0.5"/>
+          <text x="${labelX.toFixed(2)}" y="${(y + 1.8).toFixed(2)}" font-size="4.6" font-weight="700" fill="#6b3fa0"
+                text-anchor="middle" font-family="${FONT}">${seam.code}-${side}</text>
+          <line x1="${(edgeX - inward * 2).toFixed(2)}" y1="${y.toFixed(2)}" x2="${(labelX - inward * 7).toFixed(2)}" y2="${y.toFixed(2)}"
+                stroke="#6b3fa0" stroke-width="0.4"/>
+        </g>`)
+        .join('');
+      return `<g>
+        <line x1="${(edgeX - inward * 3).toFixed(2)}" y1="${artY.toFixed(2)}" x2="${(edgeX - inward * 3).toFixed(2)}" y2="${(artY + artH).toFixed(2)}"
+              stroke="#6b3fa0" stroke-width="0.5" stroke-dasharray="5 3"/>
+        ${ticks}
+      </g>`;
+    })
+    .join('');
+
+  const seamNote = mySeams.length
+    ? mySeams
+        .map((seam) => {
+          const side = seamSide(seam, panel.id)!;
+          const other = seam.panels[0] === panel.id ? seam.panels[1] : seam.panels[0];
+          const otherName = (vehicle.panels ?? []).find((p) => p.id === other)?.name ?? other;
+          const mine = `${seam.code}-${side}`;
+          const theirs = `${seam.code}-${side === 'A' ? 'B' : 'A'}`;
+          return `跨缝 ${seam.code}：本件 ${mine} ↔「${otherName}」${theirs}（沿紫色虚线切开）`;
+        })
+        .join('　')
+    : '';
+
   const clipId = `panel-clip-${panel.id}`;
   const scaleLabel = scale >= 0.999 ? '1:1' : `1:${(1 / scale).toFixed(1)}`;
 
@@ -955,12 +1000,15 @@ async function renderPanelSvg(
       <rect x="${artX}" y="${artY}" width="${artW}" height="${artH}" fill="none" stroke="#111318" stroke-width="0.45"/>
       ${cornerMarkup}
       ${referenceMarkup}
+      ${seamMarkup}
 
       <text x="${MARGIN}" y="${paper.h - MARGIN - 3}" font-size="3.1" fill="#4a5058">
         ${decals.length} 张贴花落在本板件　${design.paintLayers?.some((l) => l.surface === panel.surface && l.strokes.length) ? '含绘制层' : ''}
       </text>
       <text x="${MARGIN}" y="${paper.h - MARGIN}" font-size="2.9" fill="#6b7280">
-        施工：先按 P1–P4 与红色参考点对准实车，再从板件中心向边缘赶平；跨缝元素在本件边缘留出血。
+        施工：先按 P1–P4 与红色参考点对准实车，再从板件中心向边缘赶平；跨缝元素在本件边缘留出血。${
+          seamNote ? `　${seamNote}` : ''
+        }
       </text>
     </g>
   </svg>`;
@@ -993,9 +1041,18 @@ export async function exportPanelSheets(design: DesignDoc, vehicle: VehicleSpec)
 
   if (!panels.length) warnings.push('该车型还没有板件资料，请先在车型库补齐车门/翼子板尺寸。');
 
+  const seams = findSeamCrossings(design, vehicle);
+  if (seams.length) {
+    warnings.push(
+      `${seams.length} 条跨缝需要分片施工：${seams
+        .map((s) => `${s.code}（${s.decals.map((d) => d.name).join('、')}）`)
+        .join('；')}`,
+    );
+  }
+
   const sheets: PanelSheet[] = [];
   for (const panel of panels) {
-    const { svg, sheet } = await renderPanelSvg(design, vehicle, panel, code);
+    const { svg, sheet } = await renderPanelSvg(design, vehicle, panel, code, seams);
     const fileName = `${code}-${panel.id}.svg`;
     fs.writeFileSync(path.join(PRINT_DIR, fileName), svg, 'utf8');
     sheets.push({ ...sheet, url: `/prints/${fileName}` });
@@ -1008,6 +1065,7 @@ export async function exportPanelSheets(design: DesignDoc, vehicle: VehicleSpec)
     vehicleName: vehicle.name,
     paper: sheets.length ? `${sheets[0].paperKey}` : 'A3',
     panels: sheets,
+    seams,
     warnings,
   };
 }

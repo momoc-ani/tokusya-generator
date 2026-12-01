@@ -383,6 +383,19 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
               <div className="notice">
                 按真实钣金件出图，含 P1–P4 板件四角与红色参考点（门角/把手孔），能 1:1 时自动选大纸。施工先对位再赶平。
               </div>
+              {panels.seams?.length ? (
+                <div className="notice" style={{ borderColor: 'var(--accent, #6b3fa0)' }}>
+                  <b>跨缝拆片</b>：{panels.seams.length} 条缝需要在实车拼缝处对齐
+                  {panels.seams.map((seam) => (
+                    <div key={seam.code} style={{ fontSize: 12, marginTop: 4 }}>
+                      {seam.code}：{seam.panels
+                        .map((id) => panels.panels.find((p) => p.panelId === id)?.name ?? id)
+                        .join(' ↔ ')}
+                      　（{seam.decals.map((d) => d.name).join('、')}　缝两侧 {seam.code}-A / {seam.code}-B 对位）
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               {panels.warnings.map((warning) => (
                 <div key={warning} className="notice">
                   {warning}

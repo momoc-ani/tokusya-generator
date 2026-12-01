@@ -155,6 +155,13 @@ export const api = {
         url: string;
         code: string;
       }>;
+      seams: Array<{
+        code: string;
+        surface: string;
+        u: number;
+        panels: [string, string];
+        decals: Array<{ id: string; name: string }>;
+      }>;
     }>(`/api/designs/${id}/print/panels`, { method: 'POST' }),
   printTiles: (id: string, paper = 'A1') =>
     request<{
