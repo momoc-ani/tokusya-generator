@@ -23,6 +23,7 @@ import { FlatCanvas } from './components/FlatCanvas';
 import { ProbePanel } from './components/ProbePanel';
 import { findVehicle, useVehicles } from './vehicles';
 import { PatchyModal } from './components/PatchyModal';
+import { RetargetModal } from './components/RetargetModal';
 import type { CarStudio } from './studio/CarStudio';
 
 const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
@@ -40,7 +41,16 @@ export default function App() {
   const [studio, setStudio] = useState<CarStudio | null>(null);
   const [selectedDecal, setSelectedDecal] = useState<string | null>(null);
   const [modal, setModal] = useState<
-    'media' | 'print' | 'settings' | 'history' | 'conversations' | 'flat' | 'patchy' | 'vehicles' | null
+    | 'media'
+    | 'print'
+    | 'settings'
+    | 'history'
+    | 'conversations'
+    | 'flat'
+    | 'patchy'
+    | 'vehicles'
+    | 'retarget'
+    | null
   >(null);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [showAnchors, setShowAnchors] = useState(true);
@@ -269,6 +279,9 @@ export default function App() {
         <button className="ghost-btn" onClick={() => setModal('vehicles')}>
           车系
         </button>
+        <button className="ghost-btn" onClick={() => setModal('retarget')} title="把当前稿迁到另一款车">
+          换车适配
+        </button>
         <button className="ghost-btn" onClick={() => setModal('media')}>
           素材中心
         </button>
@@ -352,6 +365,22 @@ export default function App() {
           onSelect={setSelectedDecal}
           onPatch={patch}
           onClose={() => setModal(null)}
+          onError={(message) => notify(message, true)}
+        />
+      )}
+
+      {modal === 'retarget' && (
+        <RetargetModal
+          design={design}
+          vehicle={vehicle}
+          vehicles={vehicles}
+          onClose={() => setModal(null)}
+          onCreated={async (next, conversation) => {
+            await refreshConversations();
+            await openConversation(conversation.id);
+            setModal(null);
+            notify(`已生成新稿：${next.name}`);
+          }}
           onError={(message) => notify(message, true)}
         />
       )}

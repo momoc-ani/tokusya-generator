@@ -7,6 +7,8 @@ import fastifyStatic from '@fastify/static';
 import {
   defaultAnchorsForSurface,
   designInputSchema,
+  retargetDesign,
+  summarizeRetarget,
   SURFACE_LABELS,
   MEDIA_CONTRACT_DOC,
   VEHICLES,
@@ -251,6 +253,43 @@ app.patch('/api/designs/:id/anchors/:anchorId', async (req, reply) => {
       : a,
   );
   return persistDesign({ ...design, anchors, updatedAt: new Date().toISOString() });
+});
+
+/* -------------------------------- 换车适配 -------------------------------- */
+
+/**
+ * 把设计稿迁到另一款车：
+ * - 固定毫米元素保宽（签名、门号）；
+ * - 跟随面元素按目标面比例重新落位；
+ * - 绑定板件的元素按同名板件居中，缺件则标 needsAttention。
+ * dryRun=true 只算方案不落库，给界面做预览。
+ */
+app.post('/api/designs/:id/retarget', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  const body = (req.body ?? {}) as { vehicleId?: string; name?: string; dryRun?: boolean };
+  if (!body.vehicleId) return reply.code(400).send({ error: '缺少目标车系 vehicleId' });
+
+  const source = resolveVehicle(design.vehicleId);
+  const target = resolveVehicle(body.vehicleId);
+  if (target.id === source.id) return reply.code(400).send({ error: '目标车系与当前车系相同' });
+
+  const { design: retargeted, report } = retargetDesign(design, source, target);
+  const summary = summarizeRetarget(report);
+
+  if (body.dryRun) {
+    return { dryRun: true, report, summary, preview: retargeted };
+  }
+
+  const created = createNewDesign({
+    ...retargeted,
+    name: body.name ?? `${design.name} · 适配 ${target.name}`,
+  });
+  const version = addVersion(created.id, `换车适配：${source.name} → ${target.name}（${summary}）`, 'manual', created);
+  const conversation = createConversationRecord(created.id, target.id);
+
+  return { design: created, version, conversation, report, summary };
 });
 
 /* -------------------------------- 示例工程 -------------------------------- */

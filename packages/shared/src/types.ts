@@ -152,6 +152,15 @@ export const decalSchema = z.object({
   blend: z.enum(['normal', 'multiply', 'add']).default('normal'),
   flipX: z.boolean().default(false),
   visible: z.boolean().default(true),
+  /** 尺寸语义：proportional 跟面比例；fixed-mm 保物理尺寸（签名、门号等） */
+  sizing: z.enum(['proportional', 'fixed-mm']).optional(),
+  /** fixed-mm 时的物理宽高（毫米） */
+  widthMm: z.number().min(5).max(5000).optional(),
+  heightMm: z.number().min(5).max(5000).optional(),
+  /** 所属板件（如 front-door-l）；换车按此找对应件 */
+  panelId: z.string().optional(),
+  /** 换车后找不到对应板件，需人工定位 */
+  needsAttention: z.boolean().optional(),
   /** 生成来源，便于溯源 */
   mediaId: z.string().optional(),
   prompt: z.string().optional(),

@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { Document, NodeIO } from '@gltf-transform/core';
+import { Document, getBounds, NodeIO } from '@gltf-transform/core';
 import * as THREE from 'three';
-import { bodyGeometry, rimParts, silhouettes, tireGeometry } from './body.mjs';
+import { bodyGeometry, flankDetails, rimParts, silhouettes, tireGeometry } from './body.mjs';
 
 const defaults = {
   widths: [[0,.72],[.018,.85],[.055,.95],[.14,.99],[.32,1],[.72,1],[.87,.99],[.965,.95],[.99,.86],[1,.75]],
@@ -12,8 +12,8 @@ const defaults = {
   },
 };
 const palette = {
-  CarPaint:['#5086a2',.45,.30], Glass:['#293d4b',.34,.17], Pillar:['#1d252c',.22,.25],
-  Trim:['#242b31',.04,.57], Headlamp:['#d3ebf4',.3,.19], TailLamp:['#b03238',.15,.24],
+  CarPaint:['#487998',.55,.32], Glass:['#202e39',.36,.24], Pillar:['#1d252c',.22,.25],
+  Trim:['#242b31',.04,.57], Intake:['#1a2129',.12,.48], Headlamp:['#b1ccda',.54,.21], TailLamp:['#a82431',.32,.24],
   Tire:['#25272b',.02,.84], Brake:['#3b434a',.40,.44], Alloy:['#b6bec7',.74,.28],
 };
 
@@ -41,6 +41,7 @@ function prepare(input) {
   requireValue(vehicle?.make && vehicle?.model && vehicle?.market && vehicle?.edition, '请给出品牌、车型、市场与版本');
   const style = vehicle.bodyStyle;
   requireValue(Object.hasOwn(silhouettes,style), '不支持的车身形式 '+style);
+  requireValue([1,2].includes(vehicle.doorsPerSide ?? 2),'当前侧围示意支持每侧一扇或两扇门');
   requireValue(Array.isArray(sources) && sources.length && sources.every(s => s.id && s.title && s.url && s.locator),
     '来源须有 id、标题、网址或材料路径，以及页码或表格位置');
   const ids = new Set(sources.map(s=>s.id));
@@ -73,6 +74,7 @@ function prepare(input) {
   if (shape.roofline || shape.widths || shape.windows || shape.pillar !== undefined) {
     requireValue(ids.has(shape.source) || shape.note, '自定义轮廓需注明来源或估算方法');
   }
+  requireValue(!shape.source || ids.has(shape.source), '外形引用了未知来源');
   validateCurve(profile.roofline,'侧视上轮廓');
   validateCurve(profile.widths,'俯视半宽');
   requireValue(Array.isArray(profile.windows) && profile.windows.length===4 &&
@@ -124,6 +126,10 @@ function buildDocument(input, options) {
     const name = material==='CarPaint' ? 'BodyPaintMesh' : material+'Mesh';
     root.addChild(doc.createNode(name).setMesh(addGeometry(doc,buffer,name,geometry,materials[material])));
   }
+  for (const [i,[material,geometry]] of flankDetails(chassis,profile,input.vehicle.doorsPerSide ?? 2).entries()) {
+    const name='DoorDetail'+i;
+    root.addChild(doc.createNode(name).setMesh(addGeometry(doc,buffer,name,geometry,materials[material])));
+  }
   const tire = addGeometry(doc,buffer,'TireMesh',tireGeometry(chassis.radius,chassis.tireWidth,chassis.rim),materials.Tire);
   const rings = rimParts(chassis.rim,chassis.tireWidth).map(([material,geometry],i)=>
     addGeometry(doc,buffer,'RimPart'+i,geometry,materials[material]));
@@ -150,7 +156,6 @@ async function main() {
   const io = new NodeIO();
   const binary = await io.writeBinary(buildDocument(input,prepared));
   const check = await io.readBinary(binary);
-  const {getBounds} = await import('@gltf-transform/core');
   const scene = check.getRoot().listScenes()[0];
   const {min,max} = getBounds(scene);
   const sizes = [2,0,1].map(axis => (max[axis]-min[axis])*1000);

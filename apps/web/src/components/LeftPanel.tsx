@@ -243,9 +243,13 @@ export function LeftPanel({
           >
             <div className="layer-thumb" style={{ backgroundImage: `url(${decal.url})` }} />
             <div className="layer-body">
-              <b>{decal.name}</b>
+              <b>
+                {decal.name}
+                {decal.needsAttention && <em className="layer-flag">待定位</em>}
+              </b>
               <span>
                 {SURFACE_LABELS[decal.surface]} · {Math.round(decal.width * 100)}%
+                {decal.sizing === 'fixed-mm' && decal.widthMm ? ` · 保宽 ${decal.widthMm}mm` : ''}
                 {decal.rotation ? ` · ${decal.rotation}°` : ''}
               </span>
             </div>
@@ -281,6 +285,8 @@ export function LeftPanel({
       {(() => {
         const decal = design.decals.find((d) => d.id === selectedDecal);
         if (!decal) return null;
+        const surfaceWidthMm = vehicle.surfaces[decal.surface].extent[0] * 1000;
+        const surfaceHeightMm = vehicle.surfaces[decal.surface].extent[1] * 1000;
         const update = (p: Partial<typeof decal>) =>
           onPatch({
             decals: design.decals.map((d) => (d.id === decal.id ? { ...d, ...p } : d)),
@@ -311,6 +317,44 @@ export function LeftPanel({
                 垂直 <span>{decal.v.toFixed(2)}</span>
               </label>
               <input type="range" min={-0.5} max={0.5} step={0.01} value={decal.v} onChange={(e) => update({ v: Number(e.target.value) })} />
+            </div>
+            {decal.needsAttention && (
+              <div className="layer-warn">
+                换车后这块找不到对应板件，位置暂按原车比例保留。
+                <button className="chip" onClick={() => update({ needsAttention: false })}>
+                  已放到新位置
+                </button>
+              </div>
+            )}
+            <div className="field">
+              <label>
+                物理尺寸锁定
+                <span>
+                  <input
+                    type="checkbox"
+                    checked={decal.sizing === 'fixed-mm'}
+                    onChange={(e) =>
+                      update(
+                        e.target.checked
+                          ? {
+                              sizing: 'fixed-mm',
+                              widthMm: decal.widthMm ?? Math.round(decal.width * surfaceWidthMm),
+                              heightMm: decal.heightMm ?? Math.round(decal.height * surfaceHeightMm),
+                            }
+                          : { sizing: 'proportional', widthMm: undefined, heightMm: undefined },
+                      )
+                    }
+                  />{' '}
+                  {decal.sizing === 'fixed-mm' ? '保宽（换车不变）' : '跟随面比例'}
+                </span>
+              </label>
+              {decal.sizing === 'fixed-mm' && (
+                <input
+                  type="number"
+                  value={decal.widthMm ?? ''}
+                  onChange={(e) => update({ widthMm: Number(e.target.value) || undefined })}
+                />
+              )}
             </div>
             <div className="field">
               <label>

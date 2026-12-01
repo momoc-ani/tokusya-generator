@@ -29,6 +29,17 @@ function archFloor(z, chassis) {
   return Math.max(chassis.clearance, chassis.radius + Math.sqrt(radius ** 2 - gap ** 2));
 }
 
+/** 让保险杠两角向内收圆，最突出的中心点仍遵循全长。 */
+function longitudinalPosition(s, x, y, half, floor, top, chassis) {
+  const front = s < .5;
+  const distance = front ? s : 1-s;
+  const weight = Math.max(0, 1-distance/.13) ** 2;
+  const fraction = (y-floor)/(top-floor);
+  const retreat = (Math.abs(x)/half) ** 2 * chassis.width*.075
+    + (fraction-.5) ** 2 * chassis.height*.18;
+  return (.5-s)*chassis.length + (front ? -1 : 1)*weight*retreat;
+}
+
 /** 生成一帧从车底中心沿右侧、车顶、左侧闭合的车身截面。 */
 function section(s, chassis, profile) {
   const {length, width, height, clearance} = chassis;
@@ -36,7 +47,8 @@ function section(s, chassis, profile) {
   const top = sample(profile.roofline, s) * height;
   const half = sample(profile.widths, s) * width / 2;
   const shoulder = Math.min(top - .015 * height, (.605 + .065 * s) * height);
-  const base = Math.min(clearance, top * .45);
+  const endLift = Math.max(0,1-Math.min(s,1-s)/.16)**2 * height*.07;
+  const base = Math.min(clearance+endLift, top * .45);
   const arch = Math.min(archFloor(z, chassis), shoulder - .035 * height);
   const lower = Math.max(base, arch);
   const belt = THREE.MathUtils.lerp(lower, shoulder, .78);
@@ -44,12 +56,12 @@ function section(s, chassis, profile) {
   const upperWidth = (.91 - .15 * cabin) * half;
   const flank = [
     [.62*half, base], [.78*half, base], [.84*half, lower], [.955*half, lower],
-    [.985*half, lower + (shoulder-lower)*.18], [half, belt], [.994*half, shoulder],
+    [.965*half, lower + (shoulder-lower)*.18], [half, belt], [.994*half, shoulder],
     [.977*half, shoulder+(top-shoulder)*.15], [upperWidth, top-.018*height],
     [.70*upperWidth, top-.004*height],
   ];
   return [[0,base], ...flank, [0,top], ...flank.toReversed().map(([x,y])=>[-x,y])]
-    .map(([x,y]) => [x,y,z]);
+    .map(([x,y]) => [x,y,longitudinalPosition(s,x,y,half,base,top,chassis)]);
 }
 
 /** 按玻璃范围、车柱和车身截面的区段选择车漆、玻璃和饰条。 */
@@ -63,22 +75,104 @@ function exteriorMaterial(edge, s, profile) {
     return 'Glass';
   }
   if (edge >= 9 && isWindshield) return 'Glass';
-  if ((edge === 6 || edge === 7) && s > .023 && s < .075) return 'Headlamp';
-  if ((edge === 6 || edge === 7) && s > .928 && s < .976) return 'TailLamp';
   return 'CarPaint';
+}
+
+/** 在指定高度与真实截面相交，返回该高度外侧蒙皮的横向位置。 */
+function shellX(ring,y) {
+  let furthest=0;
+  for (let i=0;i<ring.length/2;i++) {
+    const [x0,y0]=ring[i], [x1,y1]=ring[i+1];
+    if (y < Math.min(y0,y1) || y>Math.max(y0,y1) || y0===y1) continue;
+    furthest=Math.max(furthest,THREE.MathUtils.lerp(x0,x1,(y-y0)/(y1-y0)));
+  }
+  return furthest;
+}
+
+/** 细分前后围表面，依其局部坐标划分灯带、格栅和保险杠饰条。 */
+function fascia(s,ring,points,panels,chassis,profile) {
+  const low=ring[0][1], high=ring[ring.length/2][1];
+  const half=sample(profile.widths,s)*chassis.width/2;
+  const rows = [...new Set([0,.08,.16,.25,.38,.44,.50,.57,.64,.69,.74,.80,.85,.90,1,
+    ...ring.map(([,y])=>Number(((y-low)/(high-low)).toFixed(5)))])].sort((a,b)=>a-b);
+  const cols=40;
+  const start=points.length;
+  for (const v of rows) {
+    const y=THREE.MathUtils.lerp(low,high,v);
+    const span=shellX(ring,y);
+    for (let i=0;i<=cols;i++) {
+      const x=span*(2*i/cols-1);
+      points.push([x,y,longitudinalPosition(s,x,y,half,low,high,chassis)]);
+    }
+  }
+  for (let row=0;row<rows.length-1;row++) {
+    const v=(rows[row]+rows[row+1])/2;
+    for (let i=0;i<cols;i++) {
+      const u=Math.abs((2*i+1)/cols-1);
+      let mat='CarPaint';
+      if (s===0) {
+        const lightHeight=.68+.15*u;
+        if ((u>.47 && Math.abs(v-lightHeight)<.062) || (u<=.47 && Math.abs(v-.73)<.025)) mat='Headlamp';
+        if (v>.10 && v<.39-.18*u && u<.81-v*.20) mat='Intake';
+        if (v>.23 && v<.54 && u>.76 && u<.98) mat='Trim';
+      } else {
+        if (Math.abs(v-(.71+.08*u)) < (u>.64 ? .085 : .026)) mat='TailLamp';
+        if (v<.18 || (u<.30 && v>.31 && v<.47)) mat='Trim';
+      }
+      const a=start+row*(cols+1)+i, b=a+1, c=a+cols+1, d=c+1;
+      panels[mat].push(...(s===0 ? [a,b,c,b,d,c] : [a,c,b,b,c,d]));
+    }
+  }
+}
+
+/** 生成两侧腰线上的把手与车门接缝示意，沿放样蒙皮取点。 */
+export function flankDetails(chassis,profile,doors) {
+  const parts=[];
+  for (const sign of [-1,1]) {
+    const joints = doors === 2 ? [.29,profile.pillar,.805] : [.29,.71];
+    for (const [i,joint] of joints.entries()) {
+      const at=(f)=>{
+        const s=joint + (i===joints.length-1 ? -.043*(1-f)**1.5 : .007*(1-f));
+        const ring=section(s,chassis,profile);
+        const shoulder=ring[7][1], floor=ring[4][1]+.014;
+        const y=THREE.MathUtils.lerp(floor,shoulder,f);
+        const x=Math.min(chassis.width/2-.002,shellX(ring,y)+.0006);
+        return new THREE.Vector3(sign*x,y,(.5-s)*chassis.length);
+      };
+      const path=Array.from({length:12},(_,k)=>at(k/11));
+      parts.push(['Pillar',new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path),18,.002,5,false)]);
+      if (i===0) continue;
+      const s=joint-.047, ring=section(s,chassis,profile);
+      const y=ring[7][1]-.026;
+      const x=Math.min(chassis.width/2-.006,shellX(ring,y)+.0015);
+      const handle=new THREE.SphereGeometry(1,18,8)
+        .scale(.006,.014,.064).translate(sign*x,y,(.5-s)*chassis.length);
+      parts.push(['Trim',handle]);
+    }
+  }
+  return parts;
 }
 
 /** 将共用的截面顶点按材质重新编号，生成独立可拾取的表面网格。 */
 function compactGeometry(points, normals, triangles) {
   const remap = new Map();
   const vertices = [], directions = [], indices = [];
-  for (const index of triangles) {
-    if (!remap.has(index)) {
-      remap.set(index, vertices.length / 3);
-      vertices.push(...points[index]);
-      directions.push(normals.getX(index), normals.getY(index), normals.getZ(index));
+  const a = new THREE.Vector3(), ab = new THREE.Vector3(), ac = new THREE.Vector3();
+  for (let i=0; i<triangles.length; i+=3) {
+    const face=triangles.slice(i,i+3);
+    a.fromArray(points[face[0]]);
+    ab.fromArray(points[face[1]]).sub(a);
+    ac.fromArray(points[face[2]]).sub(a);
+    // 保险杠顶点汇合处略过零面积面，避免导出没有单位法线的孤点。
+    if (ab.cross(ac).lengthSq()<1e-20) continue;
+    for (const index of face) {
+      if (!remap.has(index)) {
+        remap.set(index, vertices.length / 3);
+        vertices.push(...points[index]);
+        directions.push(normals.getX(index), normals.getY(index), normals.getZ(index));
+      }
+      indices.push(remap.get(index));
     }
-    indices.push(remap.get(index));
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
@@ -99,11 +193,11 @@ export function bodyGeometry(chassis, profile) {
       if (s > 0 && s < 1) stations.add(s);
     }
   }
-  const slices = [...stations].sort((a,b) => a-b);
+  const slices = [...new Set([...stations].map(s=>Number(s.toFixed(6))))].sort((a,b) => a-b);
   const rings = slices.map(s => section(s, chassis, profile));
   const points = rings.flat();
   const count = rings[0].length;
-  const panels = Object.fromEntries(['CarPaint','Glass','Pillar','Trim','Headlamp','TailLamp'].map(key => [key,[]]));
+  const panels = Object.fromEntries(['CarPaint','Glass','Pillar','Trim','Intake','Headlamp','TailLamp'].map(key => [key,[]]));
   for (let row=0; row<rings.length-1; row++) {
     const s = (slices[row] + slices[row+1])/2;
     for (let j=0; j<count; j++) {
@@ -112,24 +206,27 @@ export function bodyGeometry(chassis, profile) {
       panels[exteriorMaterial(edge, s, profile)].push(a, a+count, b, b, a+count, b+count);
     }
   }
-  // 保险杠端面另起一圈法线，与机盖边缘形成立体折角。
-  for (const row of [0, rings.length-1]) {
-    const ring = rings[row];
-    const start = points.length;
-    points.push(...ring);
-    const center = points.length;
-    points.push([0, (ring[0][1]+ring[count/2][1])/2, ring[0][2]]);
-    for (let j=0; j<count; j++) {
-      const a = start+j, b = start+(j+1)%count;
-      panels.CarPaint.push(...(row === 0 ? [center,a,b] : [center,b,a]));
-    }
-  }
+  fascia(0,rings[0],points,panels,chassis,profile);
+  fascia(1,rings.at(-1),points,panels,chassis,profile);
   const combined = new THREE.BufferGeometry();
   combined.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3));
   combined.setIndex(Object.values(panels).flat());
   combined.computeVertexNormals();
+  // 用单位切线平分相邻截面的夹角，避免轮拱附近非均匀采样在车漆上留下反光条纹。
+  const normals=combined.getAttribute('normal');
+  const vector=(row,j)=>new THREE.Vector3(...rings[row][(j+count)%count]);
+  for (let row=0;row<rings.length;row++) {
+    for (let j=0;j<count;j++) {
+      const here=vector(row,j);
+      const along=here.clone().sub(vector(Math.max(0,row-1),j)).normalize()
+        .add(vector(Math.min(row+1,rings.length-1),j).sub(here).normalize());
+      const around=here.clone().sub(vector(row,j-1)).normalize().add(vector(row,j+1).sub(here).normalize());
+      const n=along.cross(around).normalize();
+      if (n.lengthSq()>.5) normals.setXYZ(row*count+j,n.x,n.y,n.z);
+    }
+  }
   return Object.entries(panels).filter(([,indices])=>indices.length)
-    .map(([material,indices])=>[material,compactGeometry(points,combined.getAttribute('normal'),indices)]);
+    .map(([material,indices])=>[material,compactGeometry(points,normals,indices)]);
 }
 
 /** 绕轮轴旋转一圈胎面截线，复用同一轮胎几何到四个车轮。 */

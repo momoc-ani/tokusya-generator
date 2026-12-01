@@ -4,7 +4,8 @@
     "model": "ATTO 3",
     "market": "欧洲",
     "edition": "2025 年 4 月欧洲规格册，Comfort",
-    "bodyStyle": "suv"
+    "bodyStyle": "suv",
+    "doorsPerSide": 2
   },
   "sources": [
     {

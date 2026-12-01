@@ -9,6 +9,7 @@ import type {
   MediaAsset,
   PrintManifest,
   Provider,
+  RetargetReport,
   SurfaceId,
 } from '@tokusya/shared';
 
@@ -56,6 +57,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ dataUrl }),
     }),
+
+  retarget: (designId: string, body: { vehicleId: string; dryRun?: boolean; name?: string }) =>
+    request<{
+      dryRun?: boolean;
+      report: RetargetReport;
+      summary: string;
+      preview?: DesignDoc;
+      design?: DesignDoc;
+      conversation?: ConversationSummary;
+    }>(`/api/designs/${designId}/retarget`, { method: 'POST', body: JSON.stringify(body) }),
 
   health: () => request<{ ok: boolean; engine: string; ai: AiEngineConfig }>('/api/health'),
 

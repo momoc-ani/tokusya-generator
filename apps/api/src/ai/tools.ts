@@ -61,6 +61,10 @@ export class DesignEditor {
     mirror?: boolean;
     mediaId?: string;
     prompt?: string;
+    panelId?: string;
+    sizing?: Decal['sizing'];
+    widthMm?: number;
+    heightMm?: number;
   }): Decal {
     const decal: Decal = {
       id: newId('dec_'),
@@ -78,6 +82,10 @@ export class DesignEditor {
       visible: true,
       mediaId: input.mediaId,
       prompt: input.prompt,
+      panelId: input.panelId,
+      sizing: input.sizing,
+      widthMm: input.widthMm,
+      heightMm: input.heightMm,
     };
     this.doc.decals.push(decal);
     this.summary.added.push(decal.name);
@@ -89,6 +97,12 @@ export class DesignEditor {
           ...decal,
           id: newId('dec_'),
           surface: mirrorSurface,
+          // 板件也随之换到对侧，换车时才能各找各的门
+          panelId: decal.panelId?.endsWith('-l')
+            ? `${decal.panelId.slice(0, -2)}-r`
+            : decal.panelId?.endsWith('-r')
+              ? `${decal.panelId.slice(0, -2)}-l`
+              : decal.panelId,
           flipX: !decal.flipX,
         });
         this.summary.added.push(`${decal.name}（对称）`);
@@ -119,6 +133,11 @@ export class DesignEditor {
       if (patch.visible !== undefined) decal.visible = patch.visible;
       if (patch.flipX !== undefined) decal.flipX = patch.flipX;
       if (patch.name !== undefined) decal.name = patch.name;
+      if (patch.sizing !== undefined) decal.sizing = patch.sizing;
+      if (patch.widthMm !== undefined) decal.widthMm = patch.widthMm;
+      if (patch.heightMm !== undefined) decal.heightMm = patch.heightMm;
+      if (patch.needsAttention !== undefined) decal.needsAttention = patch.needsAttention;
+      if (patch.panelId !== undefined) decal.panelId = patch.panelId;
       this.summary.updated.push(decal.name);
     }
     return targets;
@@ -185,6 +204,7 @@ export const TOOL_DEFINITIONS = [
         properties: {
           surface: { type: 'string', enum: getAllSurfaces() },
           panel: { type: 'string', description: '板件 id（如 front-door-l）；给出时按板件中心自动换算 u/v 与尺寸' },
+          width_mm: { type: 'number', description: '锁定物理宽度（毫米）。签名、门号、赞助商 logo 等需要换车不变的元素填这个' },
           media_id: { type: 'string', description: '素材库里的素材 id' },
           pattern: { type: 'string', description: '内置图案名或 id，例如 sakura / 樱花乱舞' },
           u: { type: 'number', description: '面内水平锚点，-0.5 左，0 居中，0.5 右' },
@@ -430,10 +450,16 @@ export async function executeTool(
         blend: str('blend') as Decal['blend'],
         mirror: args.mirror === true,
         mediaId: asset.id,
+        // 记下板件来源，换车时才找得到对应件
+        panelId: placement ? str('panel') : undefined,
+        sizing: placement && typeof args.width_mm === 'number' ? 'fixed-mm' : undefined,
+        widthMm: typeof args.width_mm === 'number' ? args.width_mm : undefined,
       });
       return {
         ok: true,
-        summary: `已在${SURFACE_LABELS[surface.data]}添加「${asset.name}」`,
+        summary: placement
+          ? `已在${SURFACE_LABELS[surface.data]}的${str('panel')}上添加「${asset.name}」`
+          : `已在${SURFACE_LABELS[surface.data]}添加「${asset.name}」`,
         result: { id: decal.id },
       };
     }

@@ -210,6 +210,33 @@ export const VEHICLES: VehicleSpec[] = [
         probe: { origin: [0.5, 0.42, -0.7], dir: [0, 0, 1] },
       },
     },
+    // 双门跑车：只有前门，没有后门——用来检验换车时「缺对应关系」的处理
+    panels: [
+      {
+        id: 'front-door-l',
+        name: '左前门',
+        surface: 'left',
+        uRange: [0.1, 0.44],
+        vRange: [0.18, 0.84],
+        sizeMm: { widthMm: 900, heightMm: 560 },
+        referencePoints: [
+          { label: '上后角', u: 0.1, v: 0.18 },
+          { label: '下前角', u: 0.44, v: 0.84 },
+        ],
+      },
+      {
+        id: 'front-door-r',
+        name: '右前门',
+        surface: 'right',
+        uRange: [0.56, 0.9],
+        vRange: [0.18, 0.84],
+        sizeMm: { widthMm: 900, heightMm: 560 },
+        referencePoints: [
+          { label: '上后角', u: 0.9, v: 0.18 },
+          { label: '下前角', u: 0.56, v: 0.84 },
+        ],
+      },
+    ],
     views: {
       front: [0, 0.14, 1],
       side: [1, 0.1, 0],

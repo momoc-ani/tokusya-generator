@@ -1,8 +1,27 @@
 ---
 name: vehicle-model
-description: "[TODO: Briefly describe what this skill does and when it applies.]"
+description: 按品牌、车型、市场与年款收集车辆规格及外形参考，自动生成可旋转的 GLB 车模，或把已有车模接入痛车生成器。用于实际建模、换车型和补充预览车模。
 ---
 
-# Vehicle Model
+# 车辆资料与三维建模
 
-[TODO: Add the task-specific guidance Codex needs. Reference supporting files only when they are relevant.]
+用户给出车型并要求建模时，交付实际可打开的 GLB、逐字段资料记录与可旋转查看器。先识别车系、代际、销售市场和配置，尽量从上下文取得。年款有多个外形版本时，查资料判断是否影响本次用途。可以推进预览时，说明选用的版本；有两款明显不同且用户指定精确复现时，一次问清缺少的识别条件。
+
+## 搜集与选路
+
+- 以“品牌 + 目标市场 + 车型 + 年款 + specifications / 规格表 / 尺寸图”为线索，实际打开厂商配置表、车主手册或监管公开文件。发现车型页后，运行 `python3 scripts/sources.py 车型页网址` 列出真实的规格册链接与尺寸表行。动态页面可用浏览器，PDF 核对页码、图表和版本。先直链，连接失败时可用本地已有代理。资料中的车长、车宽、车高、轴距需要归属于同一版本。车宽区分车身和展开后视镜；轮距区分前后轴；尺寸的输入单位统一为毫米。
+- 有可用于本次任务的车型 CAD、GLB 或定标扫描网格时，优先保留它的车型细节。用可用的转换器导出米制 GLB，分离车漆、玻璃、车轮等部件，检查包围盒与轮心间距。把资产来源、版本和允许用途写进资料。带尺度的多视角采集可用当地已有的摄影测量工具重建，再用独立实测距离复核。
+- 只有公开规格与外形图时，用下述生成器构建车身、独立漆面、玻璃、灯、轮拱和四个有轴心的车轮。有正侧视图时使用它的实际上轮廓。正俯视图可以补充截面半宽。透视宣传照可辅助辨认风格和选型。只有尺寸时选相符的车身类型，把通用轮廓和推算细节列为估算项。程序输出默认是外观预览，施工还需要对应板件的实测轮廓及试贴。
+
+## 生成可交付车模
+
+脚本位于本技能的 `scripts/`。Node 端使用痛车项目已有的 Node.js、Three.js、Vite 和 glTF Transform。资料收集只需 Python 标准库，自动取轮廓另需 Pillow。执行时把下列文件名替换为实际路径。
+
+1. 把厂商正侧视图裁到以一辆整车为主体，保留胎底和保险杠，去除与车体相连的标尺。白底、透明底均可。运行 `python3 scripts/outline.py side.png --front left`，车头向右时用 `right`。将返回的点写入 `shape.roofline`，目视比较车头、车顶、尾部与原视图。
+2. 按[输入格式](references/input.md)写 `vehicle.json`。每个发表值或实测值绑定实际来源，每个估算值说明依据。可参照项目样车的 `apps/web/public/vehicles/byd-atto3-eu-2025/vehicle.json`。已知官方尺寸与图上估读有差异时，以官方尺寸定标并记录偏差。
+3. 运行 `node scripts/build.mjs vehicle.json body.glb`，根据报告核对四项尺寸。生成器重读最终 GLB、计算三维包围盒与前后轮心距，通过校验后才替换目标文件。不同车型或版本使用各自的输出目录。
+4. 运行 `node scripts/preview.mjs body.glb preview.html` 得到可离线浏览的单文件查看器。打开并检查侧面、斜前方和俯视，比较车头方向、轴心、轮廓、玻璃与可贴区域。交付模型、查看器、来源记录及适用范围。
+
+## 痛车生成器对接
+
+工作台车型资产可放在 `apps/web/public/vehicles/<车型及版本>/`。对正在使用的本地 API 调用 `POST /api/vehicles/calibrate`，请求中的 `path` 从 `vehicles/` 起算，`targetLength` 为米。本生成器车头已沿 +Z，指定 `front: "keep"`。只作验证时设置 `saveDraft: false`。核对六面命中、车漆材质、长宽高与轴距；轮拱算法给出的轴距是估计，另外对照独立车轮节点的中心距离。需要纳入车系时再保存草稿并使用项目的采用入口。交付记录标明哪些值经过核对，以及实际复核的是软件几何还是实车。
