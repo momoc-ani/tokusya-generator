@@ -247,3 +247,28 @@ describe('板件试贴回填', () => {
     expect(svg).toContain('-3.5');
   });
 });
+
+describe('照片实测尺寸优先于板件资料', () => {
+  it('照片标定过该板件时，板件出图用照片实测宽高', async () => {
+    const design = baseDesign({
+      photo: {
+        mediaId: 'med_photo',
+        panelId: 'front-door-l',
+        corners: [
+          [0.31, 0.45],
+          [0.51, 0.45],
+          [0.51, 0.73],
+          [0.31, 0.73],
+        ],
+        sizeMm: { widthMm: 980, heightMm: 710 },
+      },
+    });
+
+    const manifest = await mod.exportPanelSheets(design, vehicle);
+    const sheet = manifest.panels.find((p) => p.panelId === 'front-door-l')!;
+
+    // 板件资料写的是 980×620，照片实测 980×710，出图必须跟实测
+    expect(sheet.widthMm).toBe(980);
+    expect(sheet.heightMm).toBe(710);
+  });
+});

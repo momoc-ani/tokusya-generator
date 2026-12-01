@@ -12,6 +12,7 @@ import {
   SURFACE_LABELS,
 } from '@tokusya/shared';
 import { DATA_DIR, MEDIA_DIR, newId } from '../store';
+import { panelSizeFor } from '../photo/draft';
 
 const PRINT_DIR = path.join(DATA_DIR, 'prints');
 
@@ -809,12 +810,14 @@ function panelRealSize(design: DesignDoc, vehicle: VehicleSpec, panel: PanelSpec
   const [v0, v1] = panel.vRange;
   const estimatedW = Math.abs(u1 - u0) * size.widthMm;
   const estimatedH = Math.abs(v1 - v0) * size.heightMm;
+  // 尺寸优先级：照片实测 > 板件资料 > 按面推算（照片建稿量出来的才是真值）
+  const measured = panelSizeFor(panel, design);
   return {
-    widthMm: panel.sizeMm?.widthMm ?? estimatedW,
-    heightMm: panel.sizeMm?.heightMm ?? estimatedH,
+    widthMm: measured?.widthMm ?? estimatedW,
+    heightMm: measured?.heightMm ?? estimatedH,
     surfaceWidthMm: size.widthMm,
     surfaceHeightMm: size.heightMm,
-    estimated: !panel.sizeMm,
+    estimated: !measured,
   };
 }
 

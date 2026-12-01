@@ -107,7 +107,7 @@ export function ensurePanelDemo() {
     vehicleId: vehicle.id,
     referenceImageUrl: referenceUrl,
     anchors: defaultAnchorsForSurface('left'),
-    camera: { yaw: 90, pitch: 4, distance: 8.6 },
+    camera: { yaw: -90, pitch: 4, distance: 8.6 },
   });
 
   const decal = (u: number, v: number, width: number, height: number, rotation: number): Decal => ({

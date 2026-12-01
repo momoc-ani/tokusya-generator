@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getVehicle, type MediaAsset, type PanelSpec } from '@tokusya/shared';
+import { getVehicle, panelPlacement, type MediaAsset, type PanelSpec } from '@tokusya/shared';
 import { buildPhotoDraft, resolvePanelSize } from './draft';
 
 const vehicle = getVehicle('g6-official');
@@ -56,13 +56,35 @@ describe('照片建稿 buildPhotoDraft', () => {
     expect(decal.heightMm).toBe(300); // 正方形图案
     // 300mm 落在 2600mm 宽的左侧身上
     expect(decal.width).toBeCloseTo(300 / 2600, 4);
+    // mapping 返回面板坐标（0..1），贴花存的是面内坐标（−0.5..0.5）
     expect(built.mapping.u).toBeCloseTo(0.22, 2);
+    expect(decal.u).toBeCloseTo(-0.28, 4);
+    expect(decal.v).toBeCloseTo(0, 4);
   });
 
-  it('不给落点时用四角透视中心，正好压在板件中心', () => {
+  it('不给落点时落在板件中心，且与 panelPlacement 的换算完全一致', () => {
     const built = buildPhotoDraft({ vehicle, panel, photo, corners, pattern, decalWidthMm: 200 });
-    expect(built.input.decals[0].u).toBeCloseTo((panel.uRange[0] + panel.uRange[1]) / 2, 3);
-    expect(built.input.decals[0].v).toBeCloseTo((panel.vRange[1] + panel.vRange[0]) / 2, 3);
+    const center = panelPlacement(panel);
+    // 回归：曾经直接把面板坐标当贴花坐标写入，导致落点偏到面板右上方
+    expect(built.input.decals[0].u).toBeCloseTo(center.u, 4);
+    expect(built.input.decals[0].v).toBeCloseTo(center.v, 4);
+    expect(built.input.decals[0].u).toBeCloseTo(-0.28, 4);
+    expect(built.input.decals[0].v).toBeCloseTo(0, 4);
+  });
+
+  it('照片上偏左上的点换算出负 u、正 v（面内坐标方向不能反）', () => {
+    const built = buildPhotoDraft({
+      vehicle,
+      panel,
+      photo,
+      corners,
+      point: [0.3, 0.4], // 照片里靠左、偏上 → 面板左侧、面板上部
+      pattern,
+      decalWidthMm: 200,
+    });
+    const decal = built.input.decals[0];
+    expect(decal.u).toBeLessThan(-0.28);
+    expect(decal.v).toBeGreaterThan(0);
   });
 
   it('斜拍比例失真会提示，但照样出稿', () => {

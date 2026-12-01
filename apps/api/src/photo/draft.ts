@@ -74,8 +74,10 @@ export function buildPhotoDraft(input: PhotoDraftInput): PhotoDraftResult {
     sizing: 'fixed-mm',
     widthMm: Math.round(decalWidthMm),
     heightMm: Math.round(decalHeightMm),
-    u: mapping.u,
-    v: mapping.v,
+    // 投标点算出来的是面板坐标（0..1，v 自上而下），贴花用的是面内坐标（−0.5..0.5，v 自下而上），
+    // 与 panelPlacement/n() 同一套换算，否则落点会整体偏到面板右上方。
+    u: Number((mapping.u - 0.5).toFixed(4)),
+    v: Number((0.5 - mapping.v).toFixed(4)),
     width: Number((decalWidthMm / surfaceWmm).toFixed(4)),
     height: Number((decalHeightMm / surfaceHmm).toFixed(4)),
     rotation: 0,
@@ -94,7 +96,8 @@ export function buildPhotoDraft(input: PhotoDraftInput): PhotoDraftResult {
       photo: { mediaId: photo.id, panelId: panel.id, corners, sizeMm },
       sizeSource: 'photo',
       anchors: defaultAnchorsForSurface(panel.surface),
-      camera: { yaw: panel.surface === 'right' ? -90 : 90, pitch: 4, distance: 8.6 },
+      // yaw=90 对应车身右侧（相机 +X），-90 对应左侧；朝向写反会让贴花落在背对镜头的一面
+      camera: { yaw: panel.surface === 'right' ? 90 : -90, pitch: 4, distance: 8.6 },
       decals: [decal],
     },
     mapping,
