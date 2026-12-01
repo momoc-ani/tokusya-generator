@@ -165,6 +165,56 @@ export const VEHICLES: VehicleSpec[] = [
     },
   },
   {
+    id: 'byd-atto3-eu-2025',
+    name: '比亚迪 ATTO 3（近似模型）',
+    subtitle: '欧洲 Comfort · 2025 年 4 月规格 · 按侧视轮廓生成',
+    license: '项目生成的参数化几何，尺寸参考比亚迪欧洲规格册',
+    note: '车长、车身宽度、车高和轴距按公开规格定标。前后围、灯具和门板曲面为估算，仅作外观排版预览。',
+    kind: 'model',
+    modelUrl: '/vehicles/byd-atto3-eu-2025/body.glb',
+    format: 'glb',
+    targetLength: 4.455,
+    rotationY: 0,
+    bodyMeshes: ['BodyPaintMesh'],
+    paintMaterials: ['CarPaint'],
+    dimensions: { length: 4455, width: 1875, height: 1615, wheelbase: 2720 },
+    // 六面的探针来自该 GLB 的几何标定，extent 是投影画幅的米制尺寸。
+    surfaces: {
+      hood: {
+        normal: [0, 1, 0], extent: [1.088, 1.158],
+        probe: { origin: [0.5, 1.295, 0.775], dir: [0, -1, 0] },
+      },
+      roof: {
+        normal: [0, 1, 0], extent: [0.938, 1.336],
+        probe: { origin: [0.5, 1.598, 0.46], dir: [0, -1, 0] },
+      },
+      left: {
+        normal: [-1, 0, 0], extent: [2.495, 0.808],
+        probe: { origin: [-0.596, 0.45, 0.522], dir: [1, 0, 0] },
+        mirrorable: true,
+      },
+      right: {
+        normal: [1, 0, 0], extent: [2.495, 0.808],
+        probe: { origin: [1.596, 0.45, 0.5], dir: [-1, 0, 0] },
+        mirrorable: true,
+      },
+      front: {
+        normal: [0, 0, 1], extent: [1.35, 0.485],
+        probe: { origin: [0.5, 0.42, 1.587], dir: [0, 0, -1] },
+      },
+      rear: {
+        normal: [0, 0, -1], extent: [1.35, 0.452],
+        probe: { origin: [0.44, 0.46, -0.576], dir: [0, 0, 1] },
+      },
+    },
+    views: {
+      front: [0, 0.14, 1],
+      side: [1, 0.1, 0],
+      top: [0, 1, 0.0001],
+      rear: [0, 0.14, -1],
+    },
+  },
+  {
     id: 'toycar',
     name: 'Toy Car',
     subtitle: 'CC0 · Khronos glTF Sample Assets',

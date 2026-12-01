@@ -24,6 +24,7 @@ import { ProbePanel } from './components/ProbePanel';
 import { findVehicle, useVehicles } from './vehicles';
 import { PatchyModal } from './components/PatchyModal';
 import { RetargetModal } from './components/RetargetModal';
+import { PhotoDraftModal } from './components/PhotoDraftModal';
 import type { CarStudio } from './studio/CarStudio';
 
 const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
@@ -50,6 +51,7 @@ export default function App() {
     | 'patchy'
     | 'vehicles'
     | 'retarget'
+    | 'photo'
     | null
   >(null);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
@@ -282,6 +284,9 @@ export default function App() {
         <button className="ghost-btn" onClick={() => setModal('retarget')} title="把当前稿迁到另一款车">
           换车适配
         </button>
+        <button className="ghost-btn" onClick={() => setModal('photo')} title="用实车照片标定板件建稿">
+          照片建稿
+        </button>
         <button className="ghost-btn" onClick={() => setModal('media')}>
           素材中心
         </button>
@@ -365,6 +370,23 @@ export default function App() {
           onSelect={setSelectedDecal}
           onPatch={patch}
           onClose={() => setModal(null)}
+          onError={(message) => notify(message, true)}
+        />
+      )}
+
+      {modal === 'photo' && (
+        <PhotoDraftModal
+          vehicles={vehicles}
+          media={media}
+          defaultVehicleId={design.vehicleId}
+          onRefreshMedia={refreshMedia}
+          onClose={() => setModal(null)}
+          onCreated={async (next, conversation) => {
+            await refreshConversations();
+            await openConversation(conversation.id);
+            setModal(null);
+            notify(`照片建稿完成：${next.name}`);
+          }}
           onError={(message) => notify(message, true)}
         />
       )}

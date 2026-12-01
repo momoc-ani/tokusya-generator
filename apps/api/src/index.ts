@@ -9,9 +9,9 @@ import {
   designInputSchema,
   retargetDesign,
   summarizeRetarget,
+  listVehiclePanels,
   SURFACE_LABELS,
   MEDIA_CONTRACT_DOC,
-  VEHICLES,
   type ChatEvent,
   type ChatMetrics,
   type DesignDoc,
@@ -62,6 +62,9 @@ import { listVehicleDrafts, resolveModelPath, saveVehicleDraft, updateDraftSpec 
 import { adoptDraft, draftToVehicleSpec, listRegistry, removeFromRegistry } from './calibration/registry';
 import { probePoints, type ProbeRequest } from './calibration/probe';
 import { listAllVehicles, resolveVehicle } from './vehicles';
+import { buildPhotoDraft, findPanel, resolvePanelSize } from './photo/draft';
+import { findBuiltinPattern } from './ai/tools';
+import { mapPhotoPoint, quadCenter } from './photo/frame';
 import { demoPanelSummary, ensurePanelDemo } from './demo';
 import {
   computeSheetFrame,
@@ -103,7 +106,7 @@ app.get('/api/health', async () => {
     ok: true,
     engine: settings.ai.baseUrl ? 'llm' : 'rules',
     ai: publicAiConfig(),
-    vehicles: ['g6-official', 'xpeng-g6', 'toycar'],
+    vehicles: listAllVehicles().map((vehicle) => vehicle.id),
   };
 });
 
@@ -253,6 +256,89 @@ app.patch('/api/designs/:id/anchors/:anchorId', async (req, reply) => {
       : a,
   );
   return persistDesign({ ...design, anchors, updatedAt: new Date().toISOString() });
+});
+
+/* -------------------------------- 实车照片建稿 -------------------------------- */
+
+/** 照片坐标 → 板件坐标的实时换算（界面上点一下就能预览落点） */
+app.post('/api/photo/map', async (req, reply) => {
+  const body = (req.body ?? {}) as {
+    vehicleId?: string;
+    panelId?: string;
+    corners?: [number, number][];
+    point?: [number, number];
+    sizeMm?: { widthMm: number; heightMm: number };
+    imageAspect?: number;
+  };
+  const vehicle = resolveVehicle(body.vehicleId ?? '');
+  const list = listVehiclePanels(vehicle);
+  const panel = list.find((p) => p.id === body.panelId);
+  if (!panel) return reply.code(400).send({ error: '该车型没有这个板件' });
+  if (!Array.isArray(body.corners) || body.corners.length !== 4) {
+    return reply.code(400).send({ error: '需要 4 个板件角点' });
+  }
+  try {
+    const mapping = mapPhotoPoint(
+      body.corners,
+      panel,
+      resolvePanelSize(panel, vehicle, body.sizeMm),
+      body.point ?? quadCenter(body.corners),
+      body.imageAspect ?? 1,
+    );
+    return { mapping, panel: { id: panel.id, name: panel.name, sizeMm: panel.sizeMm } };
+  } catch (err) {
+    return reply.code(400).send({ error: (err as Error).message });
+  }
+});
+
+/** 照片建稿：四角标定 + 图案落位 → 生成带版本与对话的设计稿 */
+app.post('/api/photo/draft', async (req, reply) => {
+  const body = (req.body ?? {}) as {
+    vehicleId?: string;
+    panelId?: string;
+    mediaId?: string;
+    patternId?: string;
+    corners?: [number, number][];
+    point?: [number, number];
+    sizeMm?: { widthMm: number; heightMm: number };
+    decalWidthMm?: number;
+    name?: string;
+  };
+  const media = listMedia();
+  const photo = media.find((m) => m.id === body.mediaId);
+  if (!photo) return reply.code(400).send({ error: '照片不存在，请先上传' });
+  const pattern = body.patternId
+    ? media.find((m) => m.id === body.patternId || m.name === body.patternId)
+    : findBuiltinPattern('floral-livery', media);
+  if (!pattern) return reply.code(400).send({ error: '找不到要落的图案' });
+
+  const vehicle = resolveVehicle(body.vehicleId ?? '');
+  const panel = findPanel(vehicle, body.panelId ?? '');
+  if (!panel) return reply.code(400).send({ error: '该车型没有这个板件' });
+  if (!Array.isArray(body.corners) || body.corners.length !== 4) {
+    return reply.code(400).send({ error: '需要 4 个板件角点' });
+  }
+
+  try {
+    const built = buildPhotoDraft({
+      vehicle,
+      panel,
+      photo,
+      pattern,
+      corners: body.corners,
+      point: body.point,
+      sizeMm: body.sizeMm,
+      decalWidthMm:
+        body.decalWidthMm ?? Math.round(resolvePanelSize(panel, vehicle, body.sizeMm).widthMm * 0.4),
+      name: body.name,
+    });
+    const design = createNewDesign({ ...built.input, print: { bleedMm: 10 } });
+    const version = addVersion(design.id, `照片建稿：${panel.name} 四角标定 + ${pattern.name} 落位`, 'manual', design);
+    const conversation = createConversationRecord(design.id, vehicle.id);
+    return { design, version, conversation, mapping: built.mapping, notes: built.notes };
+  } catch (err) {
+    return reply.code(400).send({ error: (err as Error).message });
+  }
 });
 
 /* -------------------------------- 换车适配 -------------------------------- */

@@ -296,6 +296,19 @@ export const panelCheckSchema = z.object({
 });
 export type PanelCheck = z.infer<typeof panelCheckSchema>;
 
+/** 实车照片标定：照片上板件的四角 + 该板件的实测尺寸，用于把照片坐标换算成板件坐标 */
+export const photoCalibrationSchema = z.object({
+  mediaId: z.string(),
+  panelId: z.string(),
+  /** 照片归一化坐标（0..1），顺序：左上、右上、右下、左下（以照片里看到的板件为准） */
+  corners: z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])).length(4),
+  sizeMm: z.object({ widthMm: z.number().min(50).max(8000), heightMm: z.number().min(50).max(8000) }),
+});
+export type PhotoCalibration = z.infer<typeof photoCalibrationSchema>;
+
+/** 尺寸来源：车模推算 / 实车实测 / 照片标定，出图页要如实标注 */
+export const sizeSourceSchema = z.enum(['model', 'measured', 'photo']);
+
 export const designInputSchema = z.object({
   name: z.string().min(1).max(60),
   vehicleId: z.string(),
@@ -317,6 +330,10 @@ export const designInputSchema = z.object({
   referenceImageUrl: z.string().optional(),
   /** 板件试贴回填记录 */
   panelChecks: z.array(panelCheckSchema).default([]),
+  /** 实车照片建稿的标定信息（留档，便于换图案后重新落位） */
+  photo: photoCalibrationSchema.optional(),
+  /** 当前尺寸的依据 */
+  sizeSource: sizeSourceSchema.optional(),
   /** 刀线（裁切/开孔路径） */
   cutPaths: z.array(cutPathSchema).default([]),
 });

@@ -58,6 +58,38 @@ export const api = {
       body: JSON.stringify({ dataUrl }),
     }),
 
+  photoMap: (body: {
+    vehicleId: string;
+    panelId: string;
+    corners: [number, number][];
+    point?: [number, number];
+    sizeMm?: { widthMm: number; heightMm: number };
+    imageAspect?: number;
+  }) =>
+    request<{ mapping: { u: number; v: number; mmPerUnitX: number; mmPerUnitY: number; inside: boolean } }>(
+      '/api/photo/map',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  photoDraft: (body: {
+    vehicleId: string;
+    panelId: string;
+    mediaId: string;
+    patternId?: string;
+    corners: [number, number][];
+    point?: [number, number];
+    sizeMm?: { widthMm: number; heightMm: number };
+    decalWidthMm?: number;
+    name?: string;
+  }) =>
+    request<{
+      design: DesignDoc;
+      version: DesignVersion;
+      conversation: ConversationSummary;
+      mapping: { u: number; v: number; mmPerUnitX: number; mmPerUnitY: number; inside: boolean };
+      notes: string[];
+    }>('/api/photo/draft', { method: 'POST', body: JSON.stringify(body) }),
+
   retarget: (designId: string, body: { vehicleId: string; dryRun?: boolean; name?: string }) =>
     request<{
       dryRun?: boolean;
