@@ -7,15 +7,21 @@ import {
   type SurfaceId,
 } from '@tokusya/shared';
 import { addVersion, getSettings, listMedia, listProviders, publicAiConfig, resolveAiKey } from '../store';
+import { listAllVehicles, resolveVehicle } from '../vehicles';
 import { DesignEditor, TOOL_DEFINITIONS, executeTool, providerBrief, toolTitle } from './tools';
 import { runRuleEngine } from './rules';
 
 function systemPrompt(design: DesignDoc, mediaSummary: string) {
-  const vehicle = getVehicle(design.vehicleId);
+  const vehicle = resolveVehicle(design.vehicleId);
+  const vehicleList = listAllVehicles()
+    .map((item) => `${item.id}（${item.name}${item.demoOnly ? '，仅演示' : ''}）`)
+    .join('、');
   return `你是「痛车生成器」的设计助手，服务于汽车贴花（itasha / 痛车）设计工作台。
 
 当前车系：${vehicle.name}（车长 ${vehicle.dimensions?.length ?? 4400}mm，轴距 ${vehicle.dimensions?.wheelbase ?? 0}mm）
 可贴的语义面：hood 引擎盖、roof 车顶、left 左侧身、right 右侧身、front 前脸、rear 车尾
+
+可用车系（set_vehicle 只能填这些 id）：${vehicleList}
 
 设计稿当前状态（JSON）：
 ${JSON.stringify({ paint: design.paint, decals: design.decals.map((d) => ({ id: d.id, name: d.name, surface: d.surface, u: d.u, v: d.v, width: d.width, height: d.height, rotation: d.rotation, opacity: d.opacity })), camera: design.camera })}

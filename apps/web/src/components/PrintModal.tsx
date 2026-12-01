@@ -424,8 +424,15 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
                   <div className="tile-head">
                     <b>{sheet.surfaceLabel}</b>
                     <span>
-                      {sheet.realWidthMm} × {sheet.realHeightMm} mm · {sheet.cols}×{sheet.rows} 页 · 单页{' '}
-                      {sheet.tileWidthMm}×{sheet.tileHeightMm} mm
+                      {sheet.realWidthMm} × {sheet.realHeightMm} mm
+                      {sheet.deviceScale !== 1 && (
+                        <>
+                          {' '}
+                          → 出图 {sheet.outputWidthMm} × {sheet.outputHeightMm} mm（设备补偿 ×{sheet.deviceScale}）
+                        </>
+                      )}
+                      {' · '}
+                      {sheet.cols}×{sheet.rows} 页 · 单页 {sheet.tileWidthMm}×{sheet.tileHeightMm} mm
                     </span>
                   </div>
                   <div className="tile-grid">

@@ -92,6 +92,9 @@ export const api = {
         surfaceLabel: string;
         realWidthMm: number;
         realHeightMm: number;
+        outputWidthMm: number;
+        outputHeightMm: number;
+        deviceScale: number;
         cols: number;
         rows: number;
         tileWidthMm: number;

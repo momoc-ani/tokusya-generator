@@ -6,7 +6,6 @@ import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import {
   defaultAnchorsForSurface,
-  getVehicle,
   designInputSchema,
   SURFACE_LABELS,
   MEDIA_CONTRACT_DOC,
@@ -60,7 +59,8 @@ import { calibrateVehicle } from './calibration/calibrate';
 import { listVehicleDrafts, resolveModelPath, saveVehicleDraft, updateDraftSpec } from './calibration/drafts';
 import { adoptDraft, draftToVehicleSpec, listRegistry, removeFromRegistry } from './calibration/registry';
 import { probePoints, type ProbeRequest } from './calibration/probe';
-import { computeSheetFrame, exportPrintSheets, exportTiledSheets, printFileDir } from './media/print';
+import { listAllVehicles, resolveVehicle } from './vehicles';
+import { computeSheetFrame, exportPrintSheets, exportTiledSheets, printFileDir, printableSurfaces } from './media/print';
 import { runChat } from './ai/engine';
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -322,7 +322,7 @@ app.get('/api/vehicles/drafts', async () =>
 );
 
 /** 设计器车系列表：静态车系 + 已采用草稿 */
-app.get('/api/vehicles', async () => [...VEHICLES, ...listRegistry()]);
+app.get('/api/vehicles', async () => listAllVehicles());
 
 app.post('/api/vehicles/adopt', async (req, reply) => {
   const body = (req.body ?? {}) as { draftId?: string; name?: string };
@@ -343,8 +343,8 @@ app.get('/api/designs/:id/print', async (req, reply) => {
   const { id } = req.params as { id: string };
   const design = getDesign(id);
   if (!design) return reply.code(404).send({ error: '设计稿不存在' });
-  const vehicle = getVehicle(design.vehicleId);
-  const surfaces = Array.from(new Set(design.decals.filter((d) => d.visible).map((d) => d.surface)));
+  const vehicle = resolveVehicle(design.vehicleId);
+  const surfaces = printableSurfaces(design);
   const preview = surfaces.map((surface) => {
     const frame = computeSheetFrame(design, vehicle, surface);
     return {
@@ -365,7 +365,7 @@ app.post('/api/designs/:id/print/sheets', async (req, reply) => {
   const design = getDesign(id);
   if (!design) return reply.code(404).send({ error: '设计稿不存在' });
 
-  const surfaces = Array.from(new Set(design.decals.filter((d) => d.visible).map((d) => d.surface)));
+  const surfaces = printableSurfaces(design);
   let withAnchors = design;
   if (surfaces.some((s) => !design.anchors.some((a) => a.surface === s))) {
     withAnchors = {
@@ -378,7 +378,7 @@ app.post('/api/designs/:id/print/sheets', async (req, reply) => {
       ],
     };
   }
-  const manifest = await exportPrintSheets(withAnchors, getVehicle(withAnchors.vehicleId));
+  const manifest = await exportPrintSheets(withAnchors, resolveVehicle(withAnchors.vehicleId));
   persistDesign({ ...withAnchors, print: { ...withAnchors.print, lastCode: manifest.code } });
   return manifest;
 });
@@ -389,7 +389,7 @@ app.post('/api/designs/:id/print/tiles', async (req, reply) => {
   const design = getDesign(id);
   if (!design) return reply.code(404).send({ error: '设计稿不存在' });
 
-  const surfaces = Array.from(new Set(design.decals.filter((d) => d.visible).map((d) => d.surface)));
+  const surfaces = printableSurfaces(design);
   let withAnchors = design;
   if (surfaces.some((s) => !design.anchors.some((a) => a.surface === s))) {
     withAnchors = {
@@ -406,7 +406,7 @@ app.post('/api/designs/:id/print/tiles', async (req, reply) => {
 
   const body = (req.body ?? {}) as { paper?: string };
   const paper = ['A3', 'A2', 'A1', 'A0'].includes(body.paper ?? '') ? (body.paper as string) : 'A1';
-  const manifest = await exportTiledSheets(withAnchors, getVehicle(withAnchors.vehicleId), paper);
+  const manifest = await exportTiledSheets(withAnchors, resolveVehicle(withAnchors.vehicleId), paper);
   return manifest;
 });
 
@@ -417,7 +417,7 @@ app.post('/api/designs/:id/print/verify', async (req, reply) => {
   const body = (req.body ?? {}) as { surface?: SurfaceId; measuredMm?: number; code?: string };
   if (!body.measuredMm || body.measuredMm < 10) return reply.code(400).send({ error: '请输入实测锚点间距（毫米）' });
   const surface = body.surface ?? design.decals[0]?.surface ?? 'hood';
-  const frame = computeSheetFrame(design, getVehicle(design.vehicleId), surface);
+  const frame = computeSheetFrame(design, resolveVehicle(design.vehicleId), surface);
   const expected = frame.anchorSpacingMm;
   const factor = Math.min(2, Math.max(0.5, (design.print.scaleFactor * expected) / body.measuredMm));
   const deltaPct = ((body.measuredMm - expected) / expected) * 100;

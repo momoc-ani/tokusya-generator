@@ -13,6 +13,7 @@ import {
   listVehicleIds,
 } from '@tokusya/shared';
 import { listMedia, listProviders, newId } from '../store';
+import { listAllVehicles, resolveVehicle } from '../vehicles';
 import { calibrateVehicle } from '../calibration/calibrate';
 import { resolveModelPath, saveVehicleDraft } from '../calibration/drafts';
 import { generateWithProvider } from '../media/adapters';
@@ -274,7 +275,9 @@ export const TOOL_DEFINITIONS = [
       parameters: {
         type: 'object',
         additionalProperties: false,
-        properties: { vehicle_id: { type: 'string', enum: listVehicleIds() } },
+        properties: {
+          vehicle_id: { type: 'string', description: '车系 id，取值见系统提示里的当前车系列表（含已采用标定草稿）' },
+        },
         required: ['vehicle_id'],
       },
     },
@@ -470,8 +473,10 @@ export async function executeTool(
     case 'set_vehicle': {
       const id = str('vehicle_id');
       if (!id) return { ok: false, summary: '缺少 vehicle_id' };
+      const known = listAllVehicles().some((vehicle) => vehicle.id === id);
+      if (!known) return { ok: false, summary: `未知车系：${id}（可选：${listAllVehicles().map((v) => v.id).join('、')}）` };
       const ok = editor.setVehicle(id);
-      return { ok, summary: ok ? `车系切换为 ${getVehicle(id).name}` : '车系未变化' };
+      return { ok, summary: ok ? `车系切换为 ${resolveVehicle(id).name}` : '车系未变化' };
     }
     case 'search_media': {
       const q = (str('query') ?? '').toLowerCase();

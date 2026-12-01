@@ -82,6 +82,24 @@ export function paperSize(design: DesignDoc) {
   return PAPER_MM[key] ?? PAPER_MM['A3-landscape'];
 }
 
+/**
+ * 可印面：贴花、绘制层笔画、刀线任一存在的面都要出图。
+ * 之前只收集贴花，导致「只在左侧画了一笔」导出的是机盖。
+ */
+export function printableSurfaces(design: DesignDoc): SurfaceId[] {
+  const set = new Set<SurfaceId>();
+  for (const decal of design.decals ?? []) {
+    if (decal.visible) set.add(decal.surface);
+  }
+  for (const layer of design.paintLayers ?? []) {
+    if (layer.visible && layer.strokes?.length) set.add(layer.surface);
+  }
+  for (const path of design.cutPaths ?? []) {
+    if (path.points?.length) set.add(path.surface);
+  }
+  return [...set];
+}
+
 /** 打印用面尺寸：实测优先，其次车模推算；材料拉伸按 1/(1+s) 补偿 */
 export function surfaceSize(
   design: DesignDoc,
@@ -310,7 +328,7 @@ async function renderSheetSvg(
 export async function exportPrintSheets(design: DesignDoc, vehicle: VehicleSpec): Promise<PrintManifest> {
   fs.mkdirSync(PRINT_DIR, { recursive: true });
   const code = `TK-${newId('').slice(0, 8).toUpperCase()}`;
-  const surfaces = Array.from(new Set(design.decals.filter((d) => d.visible).map((d) => d.surface)));
+  const surfaces = printableSurfaces(design);
   const warnings: string[] = [];
   const sheets: PrintSheet[] = [];
 
@@ -397,6 +415,10 @@ export interface TiledSurface {
   surfaceLabel: string;
   realWidthMm: number;
   realHeightMm: number;
+  /** 设备补偿后的实际出图尺寸（毫米） */
+  outputWidthMm: number;
+  outputHeightMm: number;
+  deviceScale: number;
   cols: number;
   rows: number;
   tileWidthMm: number;
@@ -503,6 +525,7 @@ async function renderTileSvg(
     stretchPct: number;
     curvaturePct: number;
     bleed: number;
+    deviceScale: number;
     contentW: number;
     contentH: number;
   },
@@ -596,7 +619,7 @@ async function renderTileSvg(
         按 100% 实际大小打印，禁止缩放
       </text>
       <text x="${TILE_MARGIN}" y="${TILE_HEADER + 4}" font-size="3.6" fill="#4a5058">
-        面尺寸 ${(realW - meta.bleed * 2).toFixed(0)} × ${(realH - meta.bleed * 2).toFixed(0)} mm（${meta.measured ? '实测' : '车模推算'}）　曲面 ${meta.curvaturePct}%　出血 ${meta.bleed}mm　拉伸 ${meta.stretchPct}%　底材 ${design.paint.color}${design.wrap?.enabled ? '（整版包覆未拼入，见提示）' : ''}　本页范围 X ${tile.x0.toFixed(0)}–${(tile.x0 + tile.width).toFixed(0)} / Y ${tile.y0.toFixed(0)}–${(tile.y0 + tile.height).toFixed(0)}　校验码 ${code}
+        面尺寸 ${(realW - meta.bleed * 2).toFixed(0)} × ${(realH - meta.bleed * 2).toFixed(0)} mm（${meta.measured ? '实测' : '车模推算'}）　设备补偿 ×${meta.deviceScale}　曲面 ${meta.curvaturePct}%　出血 ${meta.bleed}mm　拉伸 ${meta.stretchPct}%　底材 ${design.paint.color}${design.wrap?.enabled ? '（整版包覆未拼入，见提示）' : ''}　本页范围 X ${tile.x0.toFixed(0)}–${(tile.x0 + tile.width).toFixed(0)} / Y ${tile.y0.toFixed(0)}–${(tile.y0 + tile.height).toFixed(0)}　校验码 ${code}
       </text>
 
       <g clip-path="url(#${clipId})">
@@ -636,7 +659,7 @@ export async function exportTiledSheets(
   fs.mkdirSync(PRINT_DIR, { recursive: true });
   const code = `TKT-${newId('').slice(0, 8).toUpperCase()}`;
   const frame = tileFrame(paperKey);
-  const surfaces = Array.from(new Set(design.decals.filter((d) => d.visible).map((d) => d.surface))) as SurfaceId[];
+  const surfaces = printableSurfaces(design);
   const warnings: string[] = [];
   const result: TiledSurface[] = [];
 
@@ -645,8 +668,12 @@ export async function exportTiledSheets(
   for (const surface of targets) {
     const size = surfaceSize(design, vehicle, surface);
     const bleed = design.print.bleedMm ?? 0;
-    const realW = size.widthMm + bleed * 2;
-    const realH = size.heightMm + bleed * 2;
+    // 设备缩放误差要落到实际送印文件：整体按 scaleFactor 放大/缩小
+    const device = design.print.scaleFactor ?? 1;
+    const contentW = size.widthMm * device;
+    const contentH = size.heightMm * device;
+    const realW = contentW + bleed * 2;
+    const realH = contentH + bleed * 2;
     const cols = Math.max(1, Math.ceil((realW - TILE_OVERLAP) / (frame.tileW - TILE_OVERLAP)));
     const rows = Math.max(1, Math.ceil((realH - TILE_OVERLAP) / (frame.tileH - TILE_OVERLAP)));
 
@@ -682,8 +709,9 @@ export async function exportTiledSheets(
             stretchPct: size.stretchPct,
             curvaturePct: size.curvaturePct,
             bleed,
-            contentW: size.widthMm,
-            contentH: size.heightMm,
+            deviceScale: Number(device.toFixed(4)),
+            contentW,
+            contentH,
           },
         );
         const fileName = `${code}-${surface}-r${row + 1}c${col + 1}.svg`;
@@ -706,6 +734,9 @@ export async function exportTiledSheets(
       surfaceLabel: SURFACE_LABELS[surface],
       realWidthMm: Math.round(size.widthMm),
       realHeightMm: Math.round(size.heightMm),
+      outputWidthMm: Math.round(contentW),
+      outputHeightMm: Math.round(contentH),
+      deviceScale: Number(device.toFixed(4)),
       cols,
       rows,
       tileWidthMm: Math.round(frame.tileW),
