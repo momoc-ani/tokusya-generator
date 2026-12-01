@@ -1,4 +1,4 @@
-import type { JobRecord, VehicleSpec } from '@tokusya/shared';
+import type { JobRecord, PreflightReport, VehicleSpec } from '@tokusya/shared';
 import type {
   AiEngineConfig,
   ConversationMessage,
@@ -215,6 +215,8 @@ export const api = {
     request<ShareLink>(`/api/designs/${id}/share`, { method: 'POST', body: JSON.stringify(body) }),
 
   listShares: (id: string) => request<ShareLink[]>(`/api/designs/${id}/shares`),
+
+  preflight: (id: string) => request<PreflightReport>(`/api/designs/${id}/preflight`),
 
   /** 工作台侧：各分享链接下的批注（编号与分享页一致） */
   designComments: (id: string) => request<DesignCommentLinks>(`/api/designs/${id}/comments`),

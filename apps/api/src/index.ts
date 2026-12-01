@@ -16,6 +16,7 @@ import {
   hasMirroredCopy,
   isValidAnchor,
   sortAnchored,
+  runPreflight,
   type ChatEvent,
   type ChatMetrics,
   type DesignDoc,
@@ -652,6 +653,23 @@ app.get('/api/designs/:id/print', async (req, reply) => {
     };
   });
   return { print: design.print, preview, anchors: design.anchors };
+});
+
+/** 印前检查：出图前把出血/跨缝/尺寸依据等经验规则跑一遍 */
+app.get('/api/designs/:id/preflight', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  const vehicle = resolveVehicle(design.vehicleId);
+  return runPreflight({
+    print: design.print,
+    paint: design.paint,
+    decals: design.decals,
+    panels: listVehiclePanels(vehicle),
+    surfaceSizes: design.surfaceSizes,
+    surfaceCurvature: design.surfaceCurvature,
+    paintLayerCount: design.paintLayers.length,
+  });
 });
 
 app.post('/api/designs/:id/print/sheets', async (req, reply) => {

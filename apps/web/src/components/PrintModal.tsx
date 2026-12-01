@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { PreflightReport } from '@tokusya/shared';
 import {
   SURFACE_LABELS,
   type DesignDoc,
@@ -42,6 +43,20 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
   const [bakes, setBakes] = useState<Array<{ surface: string; url: string; pxW: number; pxH: number }>>([]);
   const [busy, setBusy] = useState(false);
   const [measured, setMeasured] = useState<Record<string, string>>({});
+  const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+  const [preflightBusy, setPreflightBusy] = useState(false);
+
+  /** 打开打印弹窗就先跑一遍，避免「点了导出才想起来没检查」 */
+  useEffect(() => {
+    let alive = true;
+    api
+      .preflight(design.id)
+      .then((report) => alive && setPreflight(report))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [design.id]);
   const [result, setResult] = useState<string>('');
 
   const refresh = async () => {
@@ -255,6 +270,48 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
                 测的是三角面面积比，替代手填的曲面%；手填值仍可覆盖
               </span>
             </div>
+          </div>
+
+          <div className="preflight">
+            <div className="calib-head">
+              <b>印前检查</b>
+              {preflight && (
+                <span className={preflight.ok ? 'pill ok' : 'pill'} style={preflight.ok ? undefined : { color: 'var(--danger)' }}>
+                  {preflight.summary.fail} 项必须处理 · {preflight.summary.warn} 项建议确认
+                </span>
+              )}
+              <div className="spacer" />
+              <button
+                className="ghost-btn"
+                disabled={preflightBusy}
+                onClick={async () => {
+                  setPreflightBusy(true);
+                  try {
+                    setPreflight(await api.preflight(design.id));
+                  } catch (err) {
+                    onError((err as Error).message);
+                  } finally {
+                    setPreflightBusy(false);
+                  }
+                }}
+              >
+                {preflightBusy ? '检查中…' : preflight ? '重新检查' : '开始检查'}
+              </button>
+            </div>
+            {preflight ? (
+              <ul className="preflight-list">
+                {preflight.items.map((item) => (
+                  <li key={item.id} className={`preflight-${item.level}`}>
+                    <b>{item.title}</b>
+                    <span>{item.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="hint" style={{ margin: '6px 0 0', fontSize: 12 }}>
+                出图前跑一遍：出血、跨缝搭接、尺寸依据、曲面展开、刀线可识别、手绘层是否已烘焙。
+              </p>
+            )}
           </div>
 
           <div className="calib">

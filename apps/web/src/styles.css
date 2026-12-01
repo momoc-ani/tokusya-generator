@@ -2640,3 +2640,58 @@ select.vehicle {
 .share-form button {
   justify-self: start;
 }
+
+/* --------------------------------- 印前检查 -------------------------------- */
+
+.preflight {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--panel);
+}
+
+.preflight-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.preflight-list li {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+}
+
+.preflight-list li b {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.preflight-list li span {
+  color: var(--text-2);
+}
+
+.preflight-pass {
+  border-left-color: var(--cyan);
+}
+
+.preflight-warn {
+  border-left-color: var(--amber);
+}
+
+.preflight-warn b {
+  color: var(--amber);
+}
+
+.preflight-fail {
+  border-left-color: var(--danger);
+}
+
+.preflight-fail b {
+  color: var(--danger);
+}
