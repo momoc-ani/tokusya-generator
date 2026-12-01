@@ -79,10 +79,59 @@ export interface TriangleSoup {
 }
 
 /** 读 GLB/glTF，展开 Draco，输出世界坐标三角面 */
+/** 极简 OBJ 解析：只要几何（v + f），够标定用 */
+export function parseObj(file: string): TriangleSoup {
+  const text = fs.readFileSync(file, 'utf8');
+  const verts: number[] = [];
+  const out: number[] = [];
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('v ')) {
+      const [x, y, z] = line.split(/\s+/).slice(1, 4).map(Number);
+      verts.push(x, y, z);
+      if (x < min[0]) min[0] = x;
+      if (y < min[1]) min[1] = y;
+      if (z < min[2]) min[2] = z;
+      if (x > max[0]) max[0] = x;
+      if (y > max[1]) max[1] = y;
+      if (z > max[2]) max[2] = z;
+    } else if (line.startsWith('f ')) {
+      const idx = line
+        .split(/\s+/)
+        .slice(1)
+        .map((token) => {
+          const first = token.split('/')[0];
+          const index = Number(first);
+          return index < 0 ? verts.length / 3 + index : index - 1;
+        });
+      for (let i = 1; i + 1 < idx.length; i++) {
+        for (const vertexIndex of [idx[0], idx[i], idx[i + 1]]) {
+          out.push(verts[vertexIndex * 3], verts[vertexIndex * 3 + 1], verts[vertexIndex * 3 + 2]);
+        }
+      }
+    }
+  }
+
+  return {
+    positions: new Float32Array(out),
+    bbox: { min, max },
+    triangles: Math.floor(out.length / 9),
+    meshNames: ['obj-mesh'],
+    materialNames: [],
+    paintMeshNames: [],
+  };
+}
+
 export async function loadTriangles(
   file: string,
-  options: { exclude?: RegExp } = { exclude: /(^|\s)RYY|固定摄像头|ground|shadow|plane|地板|地面/i },
+  options: { exclude?: RegExp } = {
+    exclude: /(^|\s)RYY|固定摄像头|ground|shadow|plane|地板|地面|fabric|carpet|interior|seat|内饰|座椅|地毯/i,
+  },
 ): Promise<TriangleSoup> {
+  if (/\.obj$/i.test(file)) return parseObj(file);
   const io = new NodeIO().registerExtensions([KHRDracoMeshCompression]).registerDependencies({
     'draco3d.decoder': await draco3d.createDecoderModule({}),
     'draco3d.encoder': await draco3d.createEncoderModule({}),

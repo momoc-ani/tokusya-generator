@@ -31,6 +31,44 @@ export interface CalibrationResult {
   normalization: Normalization;
 }
 
+/** 轴距估算：贴近地面且靠车身两侧的点，沿 Z 聚类出前后轮组 */
+function estimateWheelbase(soup: TriangleSoup, L: number, W: number, H: number): number | null {
+  const p = soup.positions;
+  const zs: number[] = [];
+  for (let i = 0; i < p.length; i += 3) {
+    if (p[i + 1] < 0.22 * H && Math.abs(p[i]) > 0.4 * W) zs.push(p[i + 2]);
+  }
+  if (zs.length < 60) return null;
+
+  const bins = 40;
+  const minZ = -L / 2;
+  const width = L / bins;
+  const counts = new Array(bins).fill(0);
+  for (const z of zs) {
+    const index = Math.min(bins - 1, Math.max(0, Math.floor((z - minZ) / width)));
+    counts[index] += 1;
+  }
+
+  const peaks = counts
+    .map((count, index) => ({ count, z: minZ + (index + 0.5) * width }))
+    .filter((bin) => bin.count > 0)
+    .sort((a, b) => b.count - a.count);
+
+  if (peaks.length < 2) return null;
+  const first = peaks[0];
+  const second = peaks.find((bin) => Math.abs(bin.z - first.z) > L * 0.25);
+  if (!second) return null;
+
+  const refine = (center: number) => {
+    const near = zs.filter((z) => Math.abs(z - center) <= width * 2);
+    return near.reduce((sum, v) => sum + v, 0) / Math.max(1, near.length);
+  };
+  const wheelbase = Math.abs(refine(second.z) - refine(first.z));
+  // 真实车轮轴距通常 0.45–0.72 倍车长；超出说明没识别到轮组（如轮毂是独立文件）
+  const ratio = wheelbase / L;
+  return ratio > 0.45 && ratio < 0.72 ? wheelbase : null;
+}
+
 function size(soup: TriangleSoup) {
   const { min, max } = soup.bbox;
   return { w: max[0] - min[0], h: max[1] - min[1], d: max[2] - min[2] };
@@ -53,7 +91,7 @@ function cabinBias(soup: TriangleSoup): number {
 }
 
 const IGNORE_PATTERN =
-  /glass|window|tire|tyre|wheel|light|lamp|seat|plate|mirror|logo|brake|caliper|trim|rubber|glass|玻璃|轮胎|轮毂|灯|座椅|车牌|后视镜|摄像头|橡胶|黑塑料|卡钳|车标|尾标|格栅/i;
+  /glass|window|tire|tyre|wheel|light|lamp|seat|plate|mirror|logo|brake|caliper|trim|rubber|fabric|carpet|interior|玻璃|轮胎|轮毂|灯|座椅|车牌|后视镜|摄像头|橡胶|黑塑料|卡钳|车标|尾标|格栅|内饰|地毯/i;
 const PAINT_PATTERN = /paint|carpaint|body|车漆|shell|cheshengwaike/i;
 
 interface ProbeTarget {
@@ -65,9 +103,10 @@ interface ProbeTarget {
   step: number;
 }
 
-function findProbe(soup: TriangleSoup, t: ProbeTarget, range = 3) {
+function findProbe(soup: TriangleSoup, t: ProbeTarget, range = 3, stepScale = 1, minFacing = -0.35) {
   const [dx, dy, dz] = t.dir;
-  const ref: [number, number, number] = Math.abs(dy) > 0.5 ? [1, 0, 0] : [0, 0, 1];
+  // 参考轴要与射线方向尽量垂直，否则叉积退化、网格搜索失效
+  const ref: [number, number, number] = Math.abs(dx) < 0.7 ? [1, 0, 0] : [0, 1, 0];
   const ax: [number, number, number] = [
     ref[1] * dz - ref[2] * dy,
     ref[2] * dx - ref[0] * dz,
@@ -83,22 +122,30 @@ function findProbe(soup: TriangleSoup, t: ProbeTarget, range = 3) {
 
   const offsets: Array<[number, number]> = [];
   for (let i = -range; i <= range; i++) for (let j = -range; j <= range; j++) offsets.push([i, j]);
-  offsets.sort((p, q) => p[0] * p[0] + p[1] * p[1] - (q[0] * q[0] + q[1] * q[1]));
+
+  let best: { hit: ReturnType<typeof raycast>; score: number } | null = null;
 
   for (const [i, j] of offsets) {
     const origin: [number, number, number] = [
-      t.target[0] + a[0] * i * t.step + b[0] * j * t.step - dx * 2.0,
-      t.target[1] + a[1] * i * t.step + b[1] * j * t.step - dy * 2.0,
-      t.target[2] + a[2] * i * t.step + b[2] * j * t.step - dz * 2.0,
+      t.target[0] + a[0] * i * t.step * stepScale + b[0] * j * t.step * stepScale - dx * 2.0,
+      t.target[1] + a[1] * i * t.step * stepScale + b[1] * j * t.step * stepScale - dy * 2.0,
+      t.target[2] + a[2] * i * t.step * stepScale + b[2] * j * t.step * stepScale - dz * 2.0,
     ];
     const hit = raycast(soup, origin, t.dir, 8);
     if (!hit) continue;
-    // 法线必须朝向射线来向（面朝外）
+    // 法线朝外作为加权而非硬门槛：OBJ/FBX 常出现绕序不一致
     const facing = hit.normal[0] * dx + hit.normal[1] * dy + hit.normal[2] * dz;
-    if (facing > -0.35) continue;
-    return hit;
+    const outwardBonus = facing < minFacing ? 0 : 0.15;
+
+    // 统一取离目标点最近的命中：既避开内饰/底板，也不会偏向风挡边缘
+    const score =
+      -Math.hypot(hit.point[0] - t.target[0], hit.point[1] - t.target[1], hit.point[2] - t.target[2]) +
+      outwardBonus;
+
+    if (!best || score > best.score) best = { hit, score };
   }
-  return null;
+
+  return best?.hit ?? null;
 }
 
 export async function calibrateVehicle(
@@ -145,11 +192,19 @@ export async function calibrateVehicle(
   const translate: [number, number, number] = [-(min[0] + max[0]) / 2, -min[1], -(min[2] + max[2]) / 2];
   soup = translateSoup(soup, ...translate);
 
-  const dims = size(soup);
+  let dims = size(soup);
+
+  // 按目标车长缩放，保证探针与命中点都是真实米制（很多模型是厘米/毫米级）
+  let scale = 1;
+  if (targetLength && dims.d > 0 && Math.abs(dims.d - targetLength) > 1e-3) {
+    scale = targetLength / dims.d;
+    soup = transformSoup(soup, [scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, 1]);
+    dims = size(soup);
+  }
+
   const L = dims.d;
   const W = dims.w;
   const H = dims.h;
-  const scale = targetLength ? targetLength / L : 1;
 
   const probes: ProbeTarget[] = [
     { surface: 'hood', dir: [0, -1, 0], target: [0, H * 0.92, L * 0.30], step: W * 0.06 },
@@ -173,7 +228,7 @@ export async function calibrateVehicle(
   const surfaces = {} as Record<SurfaceId, SurfaceSpec>;
 
   for (const probe of probes) {
-    const hit = findProbe(soup, probe);
+    const hit = findProbe(soup, probe) ?? findProbe(soup, probe, 6, 1.7, -0.1);
     if (!hit) {
       warnings.push(`${probe.surface} 未命中，已用目标点兜底，请在探针面板微调。`);
       const fallback: [number, number, number] = probe.target;
@@ -190,9 +245,9 @@ export async function calibrateVehicle(
     }
 
     const pointMm: [number, number, number] = [
-      Math.round((hit.point[0] / scale) * 1000),
-      Math.round((hit.point[1] / scale) * 1000),
-      Math.round((hit.point[2] / scale) * 1000),
+      Math.round(hit.point[0] * 1000),
+      Math.round(hit.point[1] * 1000),
+      Math.round(hit.point[2] * 1000),
     ];
     hits[probe.surface] = { distance: Number(hit.distance.toFixed(3)), pointMm };
 
@@ -217,6 +272,9 @@ export async function calibrateVehicle(
     };
   }
 
+  const wheelbase = estimateWheelbase(soup, L, W, H);
+  if (!wheelbase) warnings.push('未识别到轮组，轴距留空（可手动填）。');
+
   const bodyMeshes = original.paintMeshNames.length
     ? original.paintMeshNames
     : original.meshNames.filter((name) => !IGNORE_PATTERN.test(name));
@@ -231,10 +289,10 @@ export async function calibrateVehicle(
       bodyMeshes,
       paintMaterials,
       dimensions: {
-        length: Math.round((L / scale) * 1000),
-        width: Math.round((W / scale) * 1000),
-        height: Math.round((H / scale) * 1000),
-        wheelbase: 0,
+        length: Math.round(L * 1000),
+        width: Math.round(W * 1000),
+        height: Math.round(H * 1000),
+        wheelbase: Math.round((wheelbase ?? 0) * 1000),
       },
       surfaces,
       views: {
