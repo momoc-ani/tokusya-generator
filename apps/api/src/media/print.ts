@@ -5,6 +5,7 @@ import {
   type DesignDoc,
   type PrintManifest,
   type PrintSheet,
+  panelCompensation,
   type PanelSpec,
   type SurfaceId,
   type VehicleSpec,
@@ -783,6 +784,10 @@ export interface PanelSheet {
   /** 纸面比例，1 表示 1:1 */
   scale: number;
   bleedMm: number;
+  /** 是否已有试贴记录 */
+  checked: boolean;
+  offsetXMm: number;
+  offsetYMm: number;
   paperKey: string;
   url: string;
   code: string;
@@ -832,7 +837,9 @@ async function renderPanelSvg(
   code: string,
 ): Promise<{ svg: string; sheet: Omit<PanelSheet, 'url'> }> {
   const real = panelRealSize(design, vehicle, panel, panel.surface);
-  const bleed = design.print.bleedMm ?? 0;
+  // 板件级回填：余量覆盖全局出血，偏移按 -x / -y 平移内容
+  const comp = panelCompensation(design, panel.id);
+  const bleed = comp.bleedMm;
   const withBleedW = real.widthMm + bleed * 2;
   const withBleedH = real.heightMm + bleed * 2;
 
@@ -866,7 +873,9 @@ async function renderPanelSvg(
     const h = decal.height * surfaceH * scale;
     const cxSurface = surfaceW / 2 + decal.u * surfaceW;
     const cySurface = surfaceH / 2 - decal.v * surfaceH;
-    const [cx, cy] = toPanel(cxSurface, cySurface);
+    const [cxRaw, cyRaw] = toPanel(cxSurface, cySurface);
+    const cx = cxRaw - comp.offsetXMm * scale;
+    const cy = cyRaw - comp.offsetYMm * scale;
     decalMarkup.push(
       `<g transform="rotate(${(-decal.rotation).toFixed(2)} ${cx.toFixed(2)} ${cy.toFixed(2)})" opacity="${decal.opacity}">
          <image x="${(cx - w / 2).toFixed(2)}" y="${(cy - h / 2).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}"
@@ -927,7 +936,11 @@ async function renderPanelSvg(
         设计稿：${esc(design.name)}　板件尺寸：${Math.round(real.widthMm)} × ${Math.round(real.heightMm)} mm（${real.estimated ? '按面推算' : '实测'}）　比例：${scaleLabel}　出血：${bleed}mm
       </text>
       <text x="${MARGIN}" y="${MARGIN + 20.5}" font-size="3.6" fill="#4a5058">
-        校验码：${code}　定位点：P1–P4（板件四角）+ 红色参考点　打印日期：${new Date().toLocaleDateString('zh-CN')}
+        校验码：${code}　定位点：P1–P4（板件四角）+ 红色参考点　打印日期：${new Date().toLocaleDateString('zh-CN')}${
+          comp.checked
+            ? `　已试贴回填：横 ${comp.offsetXMm >= 0 ? '+' : ''}${comp.offsetXMm.toFixed(1)} / 纵 ${comp.offsetYMm >= 0 ? '+' : ''}${comp.offsetYMm.toFixed(1)} mm（已补偿）`
+            : '　未试贴'
+        }
       </text>
       <text x="${paper.w - MARGIN}" y="${MARGIN + 8}" font-size="3.4" fill="#c0392b" text-anchor="end">按 100% 打印</text>
 
@@ -959,6 +972,9 @@ async function renderPanelSvg(
       heightMm: Math.round(real.heightMm),
       scale: Number(scale.toFixed(4)),
       bleedMm: bleed,
+      checked: comp.checked,
+      offsetXMm: comp.offsetXMm,
+      offsetYMm: comp.offsetYMm,
       paperKey: `${paper.key} 横向`,
       code: `${code}-${panel.id.toUpperCase()}`,
     },

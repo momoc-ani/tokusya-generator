@@ -399,6 +399,49 @@ app.post('/api/designs/:id/print/sheets', async (req, reply) => {
   return manifest;
 });
 
+/** 记录板件试贴回填：偏移、余量、照片；出图时并入补偿 */
+app.patch('/api/designs/:id/panels/:panelId/check', async (req, reply) => {
+  const { id, panelId } = req.params as { id: string; panelId: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+
+  const body = (req.body ?? {}) as {
+    offsetXMm?: number;
+    offsetYMm?: number;
+    marginMm?: number;
+    photoUrl?: string;
+    note?: string;
+  };
+
+  const check = {
+    panelId,
+    offsetXMm: Number(body.offsetXMm ?? 0),
+    offsetYMm: Number(body.offsetYMm ?? 0),
+    ...(body.marginMm !== undefined ? { marginMm: Number(body.marginMm) } : {}),
+    ...(body.photoUrl ? { photoUrl: body.photoUrl } : {}),
+    ...(body.note ? { note: body.note } : {}),
+    checkedAt: new Date().toISOString(),
+  };
+
+  const next = {
+    ...design,
+    panelChecks: [...(design.panelChecks ?? []).filter((item) => item.panelId !== panelId), check],
+    updatedAt: new Date().toISOString(),
+  };
+  return persistDesign(next);
+});
+
+app.delete('/api/designs/:id/panels/:panelId/check', async (req, reply) => {
+  const { id, panelId } = req.params as { id: string; panelId: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  return persistDesign({
+    ...design,
+    panelChecks: (design.panelChecks ?? []).filter((item) => item.panelId !== panelId),
+    updatedAt: new Date().toISOString(),
+  });
+});
+
 /** 板件级出图：按车门等真实钣金件出 1:1 图，带 P1–P4 与参考点 */
 app.post('/api/designs/:id/print/panels', async (req, reply) => {
   const { id } = req.params as { id: string };

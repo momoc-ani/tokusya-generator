@@ -2169,3 +2169,42 @@ select.vehicle {
   background: #e5322d;
   opacity: 0.85;
 }
+
+/* ------------------------- 板件试贴回填 ------------------------- */
+
+.panel-check {
+  font-size: 10px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text-3);
+}
+
+.panel-check.ok {
+  color: var(--cyan);
+  border-color: rgba(55, 230, 255, 0.4);
+  background: rgba(55, 230, 255, 0.08);
+}
+
+.panel-check-form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.panel-check-form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.panel-check-form input[type='number'] {
+  width: 64px;
+  padding: 3px 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+}

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { panelPlacement, type DesignDoc, type VehicleSpec } from '@tokusya/shared';
+import { panelCompensation, panelPlacement, type DesignDoc, type VehicleSpec } from '@tokusya/shared';
 
 // 必须在导入 print 之前指向临时数据目录，避免污染项目 data/
 process.env.TOKUSYA_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tokusya-print-test-'));
@@ -19,6 +19,7 @@ function baseDesign(overrides: Partial<DesignDoc> = {}): DesignDoc {
     decals: [],
     anchors: [],
     camera: { yaw: 0, pitch: 0, distance: 8 },
+    panelChecks: [],
     print: {
       paper: 'A1',
       orientation: 'landscape',
@@ -188,5 +189,61 @@ describe('板件（车门）出图', () => {
     expect(svg).toContain('上后角');
     expect(svg).toContain('把手孔');
     expect(svg).toContain(`${sheet.widthMm} × ${sheet.heightMm} mm（实测）`);
+  });
+});
+
+
+describe('板件试贴回填', () => {
+  it('没有回填时用全局出血，有回填时用板件余量并返回偏移', () => {
+    const design = baseDesign();
+    design.print.bleedMm = 10;
+    expect(panelCompensation(design, 'front-door-l')).toMatchObject({
+      checked: false,
+      bleedMm: 10,
+      offsetXMm: 0,
+      offsetYMm: 0,
+    });
+
+    design.panelChecks = [
+      {
+        panelId: 'front-door-l',
+        offsetXMm: 12,
+        offsetYMm: -3.5,
+        marginMm: 15,
+        photoUrl: '/files/uploads/trial.png',
+        checkedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ];
+    expect(panelCompensation(design, 'front-door-l')).toMatchObject({
+      checked: true,
+      bleedMm: 15,
+      offsetXMm: 12,
+      offsetYMm: -3.5,
+      photoUrl: '/files/uploads/trial.png',
+    });
+  });
+
+  it('回填进入出图：余量、偏移写进 manifest 与图面文字', async () => {
+    const design = baseDesign();
+    design.print.bleedMm = 10;
+    design.panelChecks = [
+      { panelId: 'front-door-l', offsetXMm: 12, offsetYMm: -3.5, marginMm: 15, checkedAt: '2026-12-01T00:00:00.000Z' },
+    ];
+
+    const manifest = await mod.exportPanelSheets(design, vehicle);
+    const sheet = manifest.panels[0];
+
+    expect(sheet.checked).toBe(true);
+    expect(sheet.bleedMm).toBe(15);
+    expect(sheet.offsetXMm).toBe(12);
+    expect(sheet.offsetYMm).toBe(-3.5);
+
+    const svg = fs.readFileSync(
+      path.join(process.env.TOKUSYA_DATA_DIR!, 'prints', path.basename(sheet.url)),
+      'utf8',
+    );
+    expect(svg).toContain('已试贴回填');
+    expect(svg).toContain('+12.0');
+    expect(svg).toContain('-3.5');
   });
 });

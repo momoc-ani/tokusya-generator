@@ -34,6 +34,8 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
   const [tilePaper, setTilePaper] = useState<'A3' | 'A2' | 'A1' | 'A0'>('A1');
   const [baking, setBaking] = useState('');
   const [panels, setPanels] = useState<Awaited<ReturnType<typeof api.printPanels>> | null>(null);
+  const [checks, setChecks] = useState<Record<string, { x: string; y: string; margin: string }>>({});
+  const [photoBusy, setPhotoBusy] = useState('');
   const [bakes, setBakes] = useState<Array<{ surface: string; url: string; pxW: number; pxH: number }>>([]);
   const [busy, setBusy] = useState(false);
   const [measured, setMeasured] = useState<Record<string, string>>({});
@@ -386,20 +388,114 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
                   {warning}
                 </div>
               ))}
-              {panels.panels.map((sheet) => (
-                <div key={sheet.code} className="tile-block">
-                  <div className="tile-head">
-                    <b>{sheet.name}</b>
-                    <span>
-                      {sheet.widthMm} × {sheet.heightMm} mm · {sheet.paperKey} ·{' '}
-                      {sheet.scale >= 0.999 ? '1:1' : `1:${(1 / sheet.scale).toFixed(1)}`} · 出血 {sheet.bleedMm}mm
-                    </span>
-                    <a className="text-btn" href={sheet.url} target="_blank" rel="noreferrer">
-                      打开
-                    </a>
+              {panels.panels.map((sheet) => {
+                const form = checks[sheet.panelId] ?? {
+                  x: String(sheet.offsetXMm),
+                  y: String(sheet.offsetYMm),
+                  margin: String(sheet.bleedMm),
+                };
+                const setForm = (patch: Partial<typeof form>) =>
+                  setChecks((prev) => ({ ...prev, [sheet.panelId]: { ...form, ...patch } }));
+
+                return (
+                  <div key={sheet.code} className="tile-block">
+                    <div className="tile-head">
+                      <b>{sheet.name}</b>
+                      <span className={sheet.checked ? 'panel-check ok' : 'panel-check'}>
+                        {sheet.checked ? '已试贴' : '未试贴'}
+                      </span>
+                      <span>
+                        {sheet.widthMm} × {sheet.heightMm} mm · {sheet.paperKey} ·{' '}
+                        {sheet.scale >= 0.999 ? '1:1' : `1:${(1 / sheet.scale).toFixed(1)}`} · 出血 {sheet.bleedMm}mm
+                      </span>
+                      <a className="text-btn" href={sheet.url} target="_blank" rel="noreferrer">
+                        打开
+                      </a>
+                    </div>
+
+                    <div className="panel-check-form">
+                      <label>
+                        横偏移
+                        <input type="number" step={0.5} value={form.x} onChange={(e) => setForm({ x: e.target.value })} />
+                        mm
+                      </label>
+                      <label>
+                        纵偏移
+                        <input type="number" step={0.5} value={form.y} onChange={(e) => setForm({ y: e.target.value })} />
+                        mm
+                      </label>
+                      <label>
+                        余量
+                        <input
+                          type="number"
+                          step={1}
+                          value={form.margin}
+                          onChange={(e) => setForm({ margin: e.target.value })}
+                        />
+                        mm
+                      </label>
+                      <label className="text-btn" style={{ cursor: 'pointer' }}>
+                        {photoBusy === sheet.panelId ? '上传中…' : '上传试贴照片'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            setPhotoBusy(sheet.panelId);
+                            try {
+                              const asset = await api.uploadMedia(file);
+                              await api.patchPanelCheck(design.id, sheet.panelId, {
+                                offsetXMm: Number(form.x) || 0,
+                                offsetYMm: Number(form.y) || 0,
+                                marginMm: Number(form.margin) || 0,
+                                photoUrl: asset.url,
+                              });
+                              setPanels(await api.printPanels(design.id));
+                            } catch (err) {
+                              onError((err as Error).message);
+                            } finally {
+                              setPhotoBusy('');
+                            }
+                          }}
+                        />
+                      </label>
+                      <button
+                        className="ghost-btn"
+                        onClick={async () => {
+                          try {
+                            await api.patchPanelCheck(design.id, sheet.panelId, {
+                              offsetXMm: Number(form.x) || 0,
+                              offsetYMm: Number(form.y) || 0,
+                              marginMm: Number(form.margin) || 0,
+                            });
+                            setPanels(await api.printPanels(design.id));
+                          } catch (err) {
+                            onError((err as Error).message);
+                          }
+                        }}
+                      >
+                        记录回填
+                      </button>
+                      <button
+                        className="text-btn danger"
+                        onClick={async () => {
+                          try {
+                            await api.clearPanelCheck(design.id, sheet.panelId);
+                            setPanels(await api.printPanels(design.id));
+                          } catch (err) {
+                            onError((err as Error).message);
+                          }
+                        }}
+                      >
+                        清除
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

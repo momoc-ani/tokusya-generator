@@ -46,6 +46,19 @@ export const panelSchema = z.object({
 export type PanelSpec = z.infer<typeof panelSchema>;
 
 /** 板件中心与尺寸换算成贴花参数（u/v 以面中心为原点，v 向上为正） */
+/** 出图时该板件生效的补偿：偏移 + 余量 */
+export function panelCompensation(design: { panelChecks?: PanelCheck[]; print?: { bleedMm?: number } }, panelId: string) {
+  const check = (design.panelChecks ?? []).find((item) => item.panelId === panelId);
+  return {
+    checked: !!check,
+    offsetXMm: check?.offsetXMm ?? 0,
+    offsetYMm: check?.offsetYMm ?? 0,
+    bleedMm: check?.marginMm ?? design.print?.bleedMm ?? 0,
+    photoUrl: check?.photoUrl,
+    checkedAt: check?.checkedAt,
+  };
+}
+
 export function panelPlacement(panel: PanelSpec) {
   const [u0, u1] = panel.uRange;
   const [v0, v1] = panel.vRange;
@@ -259,6 +272,21 @@ export const cutPathSchema = z.object({
 });
 export type CutPath = z.infer<typeof cutPathSchema>;
 
+/** 板件试贴记录：把实车偏差回填到该板件，出图时按此补偿 */
+export const panelCheckSchema = z.object({
+  panelId: z.string(),
+  /** 实测横向偏移（毫米，右为正）；出图内容按 -x 平移 */
+  offsetXMm: z.number().min(-100).max(100).default(0),
+  /** 实测纵向偏移（毫米，下为正） */
+  offsetYMm: z.number().min(-100).max(100).default(0),
+  /** 该板件单独的包边余量（毫米），缺省用全局出血 */
+  marginMm: z.number().min(0).max(80).optional(),
+  photoUrl: z.string().optional(),
+  note: z.string().max(200).optional(),
+  checkedAt: z.string(),
+});
+export type PanelCheck = z.infer<typeof panelCheckSchema>;
+
 export const designInputSchema = z.object({
   name: z.string().min(1).max(60),
   vehicleId: z.string(),
@@ -278,6 +306,8 @@ export const designInputSchema = z.object({
   paintLayers: z.array(paintLayerSchema).default([]),
   /** 客户参考图（建稿依据，不参与打印） */
   referenceImageUrl: z.string().optional(),
+  /** 板件试贴回填记录 */
+  panelChecks: z.array(panelCheckSchema).default([]),
   /** 刀线（裁切/开孔路径） */
   cutPaths: z.array(cutPathSchema).default([]),
 });

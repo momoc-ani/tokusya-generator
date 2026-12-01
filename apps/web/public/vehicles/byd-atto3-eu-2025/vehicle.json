@@ -1,0 +1,45 @@
+{
+  "vehicle": {
+    "make": "BYD",
+    "model": "ATTO 3",
+    "market": "欧洲",
+    "edition": "2025 年 4 月欧洲规格册，Comfort",
+    "bodyStyle": "suv"
+  },
+  "sources": [
+    {
+      "id": "byd-eu-0425",
+      "title": "BYD Europe · BYD ATTO 3 Technical Data / Specification · 0425-BPS-EN-V2",
+      "url": "https://www.byd.com/material/byd-site/eu/product/atto3/ATTO3-2025-0425-BPS-EN-V2.pdf",
+      "locator": "第 1 页 Dimensions (mm)，第 2 页 Exterior 和右下角三视图",
+      "accessed": "2026-12-01"
+    }
+  ],
+  "dimensionsMm": {
+    "length": {"value": 4455, "kind": "published", "source": "byd-eu-0425"},
+    "width": {"value": 1875, "kind": "published", "source": "byd-eu-0425", "note": "表列车身宽度，外后视镜展开为 2075 mm"},
+    "height": {"value": 1615, "kind": "published", "source": "byd-eu-0425"},
+    "wheelbase": {"value": 2720, "kind": "published", "source": "byd-eu-0425"},
+    "frontTrack": {"value": 1575, "kind": "published", "source": "byd-eu-0425"},
+    "rearTrack": {"value": 1580, "kind": "published", "source": "byd-eu-0425"},
+    "clearance": {"value": 180, "kind": "published", "source": "byd-eu-0425", "note": "空载最小离地间隙用于近似底部高度"},
+    "rimDiameter": {"value": 457.2, "kind": "published", "source": "byd-eu-0425", "note": "Comfort 标配 18 英寸轮辋，按 25.4 mm/in 换算"},
+    "frontOverhang": {"value": 895, "kind": "estimated", "source": "byd-eu-0425", "note": "根据规格册侧视图的前后悬像素比例分配车长扣除轴距后的 1735 mm"},
+    "tireDiameter": {"value": 702, "kind": "estimated", "source": "byd-eu-0425", "note": "参照侧视图轮胎外圈和整车高度估读"}
+  },
+  "shape": {
+    "source": "byd-eu-0425",
+    "note": "从第 2 页右下侧视图取上包络，每 2.5% 车长取一帧。车窗和中柱位置按图估读，横截面、曲率、胎宽和灯具细节采用近似。车宽口径不含后视镜，模型省略外后视镜。",
+    "windows": [0.265, 0.514, 0.82, 0.954],
+    "pillar": 0.563,
+    "roofline": [
+      [0,0.4323], [0.025,0.5752], [0.05,0.6053], [0.075,0.6278], [0.1,0.6466], [0.125,0.6579],
+      [0.15,0.6654], [0.175,0.6729], [0.2,0.6805], [0.225,0.6955], [0.25,0.6917], [0.275,0.7218],
+      [0.3,0.7632], [0.325,0.8008], [0.35,0.8383], [0.375,0.8684], [0.4,0.9023], [0.425,0.9323],
+      [0.45,0.9549], [0.475,0.9774], [0.5,0.9887], [0.525,0.9962], [0.55,1], [0.575,1],
+      [0.6,1], [0.625,0.9962], [0.65,0.9925], [0.675,0.9887], [0.7,0.985], [0.725,0.9812],
+      [0.75,0.9737], [0.775,0.9699], [0.8,0.9624], [0.825,0.9436], [0.85,0.9323], [0.875,0.9248],
+      [0.9,0.9173], [0.925,0.8045], [0.95,0.7707], [0.975,0.7105], [1,0.3534]
+    ]
+  }
+}

@@ -81,6 +81,17 @@ export const api = {
   printPreview: (id: string) =>
     request<{ print: DesignDoc['print']; preview: unknown[]; anchors: Anchor[] }>(`/api/designs/${id}/print`),
   printSheets: (id: string) => request<PrintManifest>(`/api/designs/${id}/print/sheets`, { method: 'POST' }),
+  patchPanelCheck: (
+    id: string,
+    panelId: string,
+    body: { offsetXMm: number; offsetYMm: number; marginMm?: number; photoUrl?: string; note?: string },
+  ) =>
+    request<DesignDoc>(`/api/designs/${id}/panels/${panelId}/check`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  clearPanelCheck: (id: string, panelId: string) =>
+    request<DesignDoc>(`/api/designs/${id}/panels/${panelId}/check`, { method: 'DELETE' }),
   printPanels: (id: string) =>
     request<{
       code: string;
@@ -94,6 +105,9 @@ export const api = {
         heightMm: number;
         scale: number;
         bleedMm: number;
+        checked: boolean;
+        offsetXMm: number;
+        offsetYMm: number;
         paperKey: string;
         url: string;
         code: string;
