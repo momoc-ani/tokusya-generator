@@ -26,15 +26,32 @@ export function saveVehicleDraft(spec: unknown, meta: Record<string, unknown>): 
   return { id, file };
 }
 
+/** 微调后回写草稿 spec */
+export function updateDraftSpec(id: string, spec: unknown): boolean {
+  const file = path.join(VEHICLE_DRAFT_DIR, `${id}.json`);
+  if (!fs.existsSync(file)) return false;
+  const current = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  fs.writeFileSync(file, JSON.stringify({ ...current, spec, updatedAt: new Date().toISOString() }, null, 2), 'utf8');
+  return true;
+}
+
 export function listVehicleDrafts(): Array<{ id: string; file: string; createdAt: string; spec: any; meta: any }> {
   if (!fs.existsSync(VEHICLE_DRAFT_DIR)) return [];
   return fs
     .readdirSync(VEHICLE_DRAFT_DIR)
-    .filter((f) => f.endsWith('.json'))
+    // registry.json 是已采用车系，不是草稿
+    .filter((f) => /^veh_[a-z0-9]+\.json$/i.test(f))
     .map((f) => {
       const full = path.join(VEHICLE_DRAFT_DIR, f);
       try {
-        return JSON.parse(fs.readFileSync(full, 'utf8')) as { id: string; file: string; createdAt: string; spec: any; meta: any };
+        const parsed = JSON.parse(fs.readFileSync(full, 'utf8')) as {
+          id?: string;
+          createdAt?: string;
+          spec?: unknown;
+          meta?: unknown;
+        };
+        if (!parsed?.id || !parsed.spec) return null;
+        return parsed as { id: string; file: string; createdAt: string; spec: any; meta: any };
       } catch {
         return null;
       }

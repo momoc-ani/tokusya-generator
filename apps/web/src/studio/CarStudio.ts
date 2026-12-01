@@ -682,6 +682,60 @@ export class CarStudio {
     return tex;
   }
 
+  /* -------------------------------- 探针调试 ------------------------------- */
+
+  /** 显示探针原点/命中点（标定面板用） */
+  setProbeMarkers(markers: Array<{ key: string; origin: [number, number, number]; dir: [number, number, number]; hit?: [number, number, number] }>) {
+    this.helpers.children
+      .filter((child) => child.name.startsWith('probe-marker'))
+      .forEach((child) => this.helpers.remove(child));
+
+    for (const marker of markers) {
+      const origin = this.probeToWorld(marker.origin);
+      const dir = new THREE.Vector3(...marker.dir).normalize();
+      const hit = marker.hit ? new THREE.Vector3(...marker.hit) : this.raycastBody(origin, dir)?.point;
+
+      const sphere = new THREE.Mesh(
+        new THREE.SphereGeometry(0.035, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0xff4fa3 }),
+      );
+      sphere.name = `probe-marker-origin-${marker.key}`;
+      sphere.position.copy(origin);
+      this.helpers.add(sphere);
+
+      const label = this.makeLabel(marker.key.slice(0, 2).toUpperCase());
+      label.scale.setScalar(0.18);
+      label.position.copy(origin).add(new THREE.Vector3(0, 0.1, 0));
+      label.name = `probe-marker-label-${marker.key}`;
+      this.helpers.add(label);
+
+      if (hit) {
+        const hitSphere = new THREE.Mesh(
+          new THREE.SphereGeometry(0.03, 12, 10),
+          new THREE.MeshBasicMaterial({ color: 0x37e6ff }),
+        );
+        hitSphere.name = `probe-marker-hit-${marker.key}`;
+        hitSphere.position.copy(hit);
+        this.helpers.add(hitSphere);
+
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([origin, hit]),
+          new THREE.LineBasicMaterial({ color: 0x37e6ff, transparent: true, opacity: 0.5 }),
+        );
+        line.name = `probe-marker-ray-${marker.key}`;
+        this.helpers.add(line);
+      }
+    }
+  }
+
+  /** 归一化坐标打一条探针，返回世界命中点（标定面板用） */
+  probeAt(originNorm: [number, number, number], dir: [number, number, number]) {
+    this.carRoot.updateMatrixWorld(true);
+    const origin = this.probeToWorld(originNorm);
+    const hit = this.raycastBody(origin, new THREE.Vector3(...dir).normalize());
+    return hit ? hit.point.toArray() : null;
+  }
+
   /* --------------------------------- 锚点 --------------------------------- */
 
   applyAnchors(anchors: Anchor[]) {

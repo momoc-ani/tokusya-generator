@@ -1,5 +1,14 @@
 import type { SurfaceId, SurfaceSpec, VehicleSpec } from '@tokusya/shared';
-import { loadTriangles, raycast, rotationY, type Mat4, type TriangleSoup } from './geometry';
+import { loadTriangles, raycast, rotationY, transformSoup, translateSoup, type TriangleSoup } from './geometry';
+
+export interface Normalization {
+  /** 是否做过 90° 旋转（长轴对齐 Z） */
+  rotateToZ: boolean;
+  /** 是否 180° 翻转（车头朝 +Z） */
+  flipped: boolean;
+  /** 落地居中平移（米） */
+  translate: [number, number, number];
+}
 
 export interface CalibrationResult {
   spec: {
@@ -19,36 +28,7 @@ export interface CalibrationResult {
     frontReliability: 'high' | 'low';
   };
   warnings: string[];
-}
-
-function applyMatrixToSoup(soup: TriangleSoup, m: Mat4): TriangleSoup {
-  const p = soup.positions;
-  const out = new Float32Array(p.length);
-  const min: [number, number, number] = [Infinity, Infinity, Infinity];
-  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < p.length; i += 3) {
-    const x = p[i];
-    const y = p[i + 1];
-    const z = p[i + 2];
-    const nx = m[0] * x + m[4] * y + m[8] * z + m[12];
-    const ny = m[1] * x + m[5] * y + m[9] * z + m[13];
-    const nz = m[2] * x + m[6] * y + m[10] * z + m[14];
-    out[i] = nx;
-    out[i + 1] = ny;
-    out[i + 2] = nz;
-    if (nx < min[0]) min[0] = nx;
-    if (ny < min[1]) min[1] = ny;
-    if (nz < min[2]) min[2] = nz;
-    if (nx > max[0]) max[0] = nx;
-    if (ny > max[1]) max[1] = ny;
-    if (nz > max[2]) max[2] = nz;
-  }
-  return { ...soup, positions: out, bbox: { min, max } };
-}
-
-function translateSoup(soup: TriangleSoup, dx: number, dy: number, dz: number): TriangleSoup {
-  const m: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, dx, dy, dz, 1];
-  return applyMatrixToSoup(soup, m);
+  normalization: Normalization;
 }
 
 function size(soup: TriangleSoup) {
@@ -132,9 +112,8 @@ export async function calibrateVehicle(
   const dims0 = size(soup);
 
   // 1. 长轴对齐到 Z
-  if (dims0.w > dims0.d) {
-    soup = applyMatrixToSoup(soup, rotationY(90));
-  }
+  const rotateToZ = dims0.w > dims0.d;
+  if (rotateToZ) soup = transformSoup(soup, rotationY(90));
 
   // 2. 车头判定：哪个方向的前部更矮（有引擎盖），哪个就是车头
   const probeHoodHeight = (target: TriangleSoup) => {
@@ -152,18 +131,19 @@ export async function calibrateVehicle(
   if (frontMode === 'flip') shouldFlip = true;
   else if (frontMode === 'keep') shouldFlip = false;
   else {
-    const flipped = applyMatrixToSoup(soup, rotationY(180));
+    const flipped = transformSoup(soup, rotationY(180));
     const keepHood = probeHoodHeight(soup);
     const flipHood = probeHoodHeight(flipped);
     // 前部更矮的一侧是车头
     shouldFlip = flipHood !== null && (keepHood === null || flipHood < keepHood);
     if (shouldFlip) warnings.push('按「前部更矮」判定车头在 -Z，已旋转 180°；如不对可手动指定 front。');
   }
-  if (shouldFlip) soup = applyMatrixToSoup(soup, rotationY(180));
+  if (shouldFlip) soup = transformSoup(soup, rotationY(180));
 
   // 3. 落地 + 居中
   const { min, max } = soup.bbox;
-  soup = translateSoup(soup, -(min[0] + max[0]) / 2, -min[1], -(min[2] + max[2]) / 2);
+  const translate: [number, number, number] = [-(min[0] + max[0]) / 2, -min[1], -(min[2] + max[2]) / 2];
+  soup = translateSoup(soup, ...translate);
 
   const dims = size(soup);
   const L = dims.d;
@@ -271,5 +251,6 @@ export async function calibrateVehicle(
       frontReliability: shouldFlip ? 'low' : 'high',
     },
     warnings,
+    normalization: { rotateToZ, flipped: shouldFlip, translate },
   };
 }

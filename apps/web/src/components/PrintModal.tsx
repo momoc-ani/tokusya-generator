@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   SURFACE_LABELS,
-  getVehicle,
   type DesignDoc,
   type PrintManifest,
   type PrintSheet,
@@ -21,13 +20,14 @@ interface PreviewRow {
 
 interface Props {
   design: DesignDoc;
+  vehicle: { id: string; name: string; surfaces: Record<string, { extent: [number, number] }> };
   studio: CarStudio | null;
   onDesign: (design: DesignDoc) => void;
   onClose: () => void;
   onError: (message: string) => void;
 }
 
-export function PrintModal({ design, studio, onDesign, onClose, onError }: Props) {
+export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError }: Props) {
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [manifest, setManifest] = useState<PrintManifest | null>(null);
   const [tiled, setTiled] = useState<Awaited<ReturnType<typeof api.printTiles>> | null>(null);
@@ -247,7 +247,7 @@ export function PrintModal({ design, studio, onDesign, onClose, onError }: Props
                 <span>差值</span>
               </div>
               {(['hood', 'roof', 'left', 'right', 'front', 'rear'] as SurfaceId[]).map((surface) => {
-                const spec = getVehicle(design.vehicleId).surfaces[surface];
+                const spec = vehicle.surfaces[surface];
                 const modelW = Math.round(spec.extent[0] * 1000);
                 const modelH = Math.round(spec.extent[1] * 1000);
                 const measured = design.surfaceSizes?.[surface];

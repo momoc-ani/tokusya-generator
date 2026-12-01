@@ -20,6 +20,8 @@ import { PrintModal } from './components/PrintModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ConversationsModal } from './components/ConversationsModal';
 import { FlatCanvas } from './components/FlatCanvas';
+import { ProbePanel } from './components/ProbePanel';
+import { findVehicle, useVehicles } from './vehicles';
 import { PatchyModal } from './components/PatchyModal';
 import type { CarStudio } from './studio/CarStudio';
 
@@ -28,6 +30,7 @@ const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
 export default function App() {
   const [design, setDesignState] = useState<DesignDoc | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const { vehicles, refresh: refreshVehicles } = useVehicles();
   const [conversationId, setConversationId] = useState('');
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [media, setMedia] = useState<MediaAsset[]>([]);
@@ -37,7 +40,7 @@ export default function App() {
   const [studio, setStudio] = useState<CarStudio | null>(null);
   const [selectedDecal, setSelectedDecal] = useState<string | null>(null);
   const [modal, setModal] = useState<
-    'media' | 'print' | 'settings' | 'history' | 'conversations' | 'flat' | 'patchy' | null
+    'media' | 'print' | 'settings' | 'history' | 'conversations' | 'flat' | 'patchy' | 'vehicles' | null
   >(null);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [showAnchors, setShowAnchors] = useState(true);
@@ -227,7 +230,7 @@ export default function App() {
     );
   }
 
-  const vehicle = getVehicle(design.vehicleId);
+  const vehicle = findVehicle(vehicles, design.vehicleId);
   const currentConversation = conversations.find((c) => c.id === conversationId);
 
   return (
@@ -257,6 +260,9 @@ export default function App() {
         <button className="ghost-btn" onClick={() => setModal('patchy')}>
           精修
         </button>
+        <button className="ghost-btn" onClick={() => setModal('vehicles')}>
+          车系
+        </button>
         <button className="ghost-btn" onClick={() => setModal('media')}>
           素材中心
         </button>
@@ -280,6 +286,8 @@ export default function App() {
       <div className="workspace">
         <LeftPanel
           design={design}
+          vehicle={vehicle}
+          vehicles={vehicles}
           media={media}
           selectedDecal={selectedDecal}
           onPatch={patch}
@@ -291,6 +299,7 @@ export default function App() {
         />
         <Stage
           design={design}
+          vehicle={vehicle}
           onStudio={setStudio}
           onCameraChange={(camera) => patch({ camera })}
           showAnchors={showAnchors}
@@ -340,6 +349,17 @@ export default function App() {
         />
       )}
 
+      {modal === 'vehicles' && (
+        <ProbePanel
+          onClose={() => setModal(null)}
+          onAdopted={async () => {
+            await refreshVehicles();
+          }}
+          onError={(message) => notify(message, true)}
+          onToast={(message) => notify(message)}
+        />
+      )}
+
       {modal === 'patchy' && (
         <PatchyModal
           design={design}
@@ -363,6 +383,7 @@ export default function App() {
       {modal === 'print' && (
         <PrintModal
           design={design}
+          vehicle={vehicle}
           studio={studio}
           onDesign={(next) => setDesignState(next)}
           onClose={() => setModal(null)}

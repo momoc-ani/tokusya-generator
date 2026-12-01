@@ -1,11 +1,10 @@
 import {
-  VEHICLES,
   SURFACE_LABELS,
-  getVehicle,
   type DesignDoc,
   type MediaAsset,
   type Paint,
   type SurfaceId,
+  type VehicleSpec,
 } from '@tokusya/shared';
 
 const SWATCHES = [
@@ -33,6 +32,8 @@ const FINISHES: Array<{ key: string; label: string; patch: Partial<Paint> }> = [
 
 interface Props {
   design: DesignDoc;
+  vehicle: VehicleSpec;
+  vehicles: VehicleSpec[];
   media: MediaAsset[];
   selectedDecal: string | null;
   onPatch: (patch: Partial<DesignDoc>) => void;
@@ -45,6 +46,8 @@ interface Props {
 
 export function LeftPanel({
   design,
+  vehicle,
+  vehicles,
   media,
   selectedDecal,
   onPatch,
@@ -54,7 +57,6 @@ export function LeftPanel({
   onAnchorsVisible,
   onGenerateAnchors,
 }: Props) {
-  const vehicle = getVehicle(design.vehicleId);
   const paint = design.paint;
 
   const setPaint = (patch: Partial<Paint>) => onPatch({ paint: { ...paint, ...patch } });
@@ -68,7 +70,7 @@ export function LeftPanel({
           value={design.vehicleId}
           onChange={(e) => onPatch({ vehicleId: e.target.value })}
         >
-          {VEHICLES.map((v) => (
+          {vehicles.map((v) => (
             <option key={v.id} value={v.id}>
               {v.name}
             </option>

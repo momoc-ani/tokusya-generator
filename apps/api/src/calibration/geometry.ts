@@ -237,3 +237,33 @@ export function raycast(
 
   return best;
 }
+
+/** 对整份三角面应用矩阵（标定归一化用） */
+export function transformSoup(soup: TriangleSoup, m: Mat4): TriangleSoup {
+  const p = soup.positions;
+  const out = new Float32Array(p.length);
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 3) {
+    const x = p[i];
+    const y = p[i + 1];
+    const z = p[i + 2];
+    const nx = m[0] * x + m[4] * y + m[8] * z + m[12];
+    const ny = m[1] * x + m[5] * y + m[9] * z + m[13];
+    const nz = m[2] * x + m[6] * y + m[10] * z + m[14];
+    out[i] = nx;
+    out[i + 1] = ny;
+    out[i + 2] = nz;
+    if (nx < min[0]) min[0] = nx;
+    if (ny < min[1]) min[1] = ny;
+    if (nz < min[2]) min[2] = nz;
+    if (nx > max[0]) max[0] = nx;
+    if (ny > max[1]) max[1] = ny;
+    if (nz > max[2]) max[2] = nz;
+  }
+  return { ...soup, positions: out, bbox: { min, max } };
+}
+
+export function translateSoup(soup: TriangleSoup, dx: number, dy: number, dz: number): TriangleSoup {
+  return transformSoup(soup, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, dx, dy, dz, 1]);
+}

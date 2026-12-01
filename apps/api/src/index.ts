@@ -10,6 +10,7 @@ import {
   designInputSchema,
   SURFACE_LABELS,
   MEDIA_CONTRACT_DOC,
+  VEHICLES,
   type ChatEvent,
   type ChatMetrics,
   type DesignDoc,
@@ -56,7 +57,9 @@ import { listAdapters, CUSTOM_PROVIDER_DIR, invalidateAdapterCache } from './med
 import { validateProviderFile } from './media/validate';
 import { buildIntegrationPrompt } from './media/contract-prompt';
 import { calibrateVehicle } from './calibration/calibrate';
-import { listVehicleDrafts, resolveModelPath, saveVehicleDraft } from './calibration/drafts';
+import { listVehicleDrafts, resolveModelPath, saveVehicleDraft, updateDraftSpec } from './calibration/drafts';
+import { adoptDraft, draftToVehicleSpec, listRegistry, removeFromRegistry } from './calibration/registry';
+import { probePoints, type ProbeRequest } from './calibration/probe';
 import { computeSheetFrame, exportPrintSheets, exportTiledSheets, printFileDir } from './media/print';
 import { runChat } from './ai/engine';
 
@@ -265,6 +268,7 @@ app.post('/api/vehicles/calibrate', async (req, reply) => {
             file: path.relative(API_ROOT, resolved.file),
             stats: result.stats,
             warnings: result.warnings,
+            normalization: result.normalization,
           });
     return {
       ...result,
@@ -278,7 +282,49 @@ app.post('/api/vehicles/calibrate', async (req, reply) => {
   }
 });
 
-app.get('/api/vehicles/drafts', async () => listVehicleDrafts());
+app.patch('/api/vehicles/drafts/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const body = (req.body ?? {}) as { spec?: unknown };
+  if (!body.spec) return reply.code(400).send({ error: '缺少 spec' });
+  return updateDraftSpec(id, body.spec) ? { ok: true } : reply.code(404).send({ error: '草稿不存在' });
+});
+
+/** 探针试打：用服务端几何算命中点，面板调参时实时校验 */
+app.post('/api/vehicles/probe', async (req, reply) => {
+  const body = (req.body ?? {}) as {
+    path?: string;
+    probes?: ProbeRequest[];
+    normalization?: { rotateToZ: boolean; flipped: boolean; translate: [number, number, number] };
+  };
+  const resolved = resolveModelPath(body.path ?? 'vehicles/g6/G6.glb');
+  if (!resolved.file) return reply.code(400).send({ error: resolved.error });
+  if (!Array.isArray(body.probes) || !body.probes.length) return reply.code(400).send({ error: '缺少 probes' });
+  try {
+    return { hits: await probePoints(resolved.file, body.probes, body.normalization) };
+  } catch (err) {
+    return reply.code(500).send({ error: (err as Error).message });
+  }
+});
+
+app.get('/api/vehicles/drafts', async () =>
+  listVehicleDrafts().map((draft) => ({ ...draft, vehicle: draftToVehicleSpec(draft) })),
+);
+
+/** 设计器车系列表：静态车系 + 已采用草稿 */
+app.get('/api/vehicles', async () => [...VEHICLES, ...listRegistry()]);
+
+app.post('/api/vehicles/adopt', async (req, reply) => {
+  const body = (req.body ?? {}) as { draftId?: string; name?: string };
+  if (!body.draftId) return reply.code(400).send({ error: '缺少 draftId' });
+  const result = adoptDraft(body.draftId, body.name);
+  if ('error' in result) return reply.code(400).send(result);
+  return result;
+});
+
+app.delete('/api/vehicles/registry/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  return removeFromRegistry(id) ? { ok: true } : reply.code(404).send({ error: '车系不在注册表' });
+});
 
 /* --------------------------------- 打印校验 -------------------------------- */
 

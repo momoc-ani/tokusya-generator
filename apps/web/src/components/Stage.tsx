@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getVehicle, type Decal, type DesignDoc } from '@tokusya/shared';
+import type { Decal, DesignDoc, VehicleSpec } from '@tokusya/shared';
 import { renderPaintLayer } from '../studio/paintTexture';
 import { CarStudio, type ViewName } from '../studio/CarStudio';
 
@@ -13,21 +13,20 @@ const VIEWS: Array<{ key: ViewName; label: string }> = [
 
 interface StageProps {
   design: DesignDoc;
+  vehicle: VehicleSpec;
   onStudio: (studio: CarStudio | null) => void;
   onCameraChange: (camera: { yaw: number; pitch: number; distance: number }) => void;
   showAnchors: boolean;
   showGrid: boolean;
 }
 
-export function Stage({ design, onStudio, onCameraChange, showAnchors, showGrid }: StageProps) {
+export function Stage({ design, vehicle, onStudio, onCameraChange, showAnchors, showGrid }: StageProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [studio, setStudio] = useState<CarStudio | null>(null);
   const loadedVehicle = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [view, setView] = useState<ViewName>('persp');
-
-  const vehicle = getVehicle(design.vehicleId);
 
   // 面内绘制层 → 满幅贴花（纹理由笔画实时渲染）
   const paintDecals: Decal[] = (design.paintLayers ?? [])
@@ -77,7 +76,7 @@ export function Stage({ design, onStudio, onCameraChange, showAnchors, showGrid 
     setLoading(true);
     setError('');
     studio
-      .loadVehicle(getVehicle(design.vehicleId))
+      .loadVehicle(vehicle)
       .then(() => {
         if (cancelled) return;
         loadedVehicle.current = design.vehicleId;
@@ -99,7 +98,7 @@ export function Stage({ design, onStudio, onCameraChange, showAnchors, showGrid 
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studio, design.vehicleId]);
+  }, [studio, vehicle.id]);
 
   useEffect(() => {
     studio?.setPaint(design.paint);

@@ -528,6 +528,7 @@ export async function executeTool(
           file: resolved.file,
           stats: result.stats,
           warnings: result.warnings,
+          normalization: result.normalization,
         });
         const hitCount = Object.values(result.stats.hits).filter(Boolean).length;
         return {
