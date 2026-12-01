@@ -193,8 +193,14 @@ export const api = {
   importMedia: (url: string) =>
     request<MediaAsset>('/api/media/import', { method: 'POST', body: JSON.stringify({ url }) }),
   deleteMedia: (id: string) => request<{ ok: boolean }>(`/api/media/${id}`, { method: 'DELETE' }),
-  generateMedia: (body: { providerId?: string; modelId?: string; prompt: string }) =>
-    request<{ asset: MediaAsset }>('/api/media/generate', { method: 'POST', body: JSON.stringify(body) }),
+  generateMedia: (body: {
+    providerId?: string;
+    modelId?: string;
+    prompt: string;
+    negative?: string;
+    sourceImageUrl?: string;
+    name?: string;
+  }) => request<{ asset: MediaAsset }>('/api/media/generate', { method: 'POST', body: JSON.stringify(body) }),
 
   providers: () => request<Provider[]>('/api/providers'),
   providerImplementations: () =>

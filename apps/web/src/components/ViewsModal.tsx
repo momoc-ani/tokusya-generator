@@ -31,7 +31,7 @@ interface ViewsModalProps {
   onError: (message: string) => void;
 }
 
-/** 把多视角渲染 + 参考图排成一张效果图版面（离屏 canvas 绘制） */
+/** 把视角图 + 参考图排成一张效果图版面（离屏 canvas 绘制） */
 async function composeSheet(input: {
   views: Array<{ label: string; img: HTMLImageElement | null }>;
   reference?: string;
@@ -50,7 +50,10 @@ async function composeSheet(input: {
   const CELL_H = CELL_IMG_H + 46;
   const rows = Math.ceil(input.views.length / 2);
   const gridH = rows * CELL_H + (rows - 1) * GAP;
-  const refH = 520;
+  // 参考图按原始比例铺满左栏宽度，避免固定方框留下大片黑边
+  const refImg = input.reference ? await loadImage(input.reference) : null;
+  const refAspect = refImg ? refImg.width / Math.max(1, refImg.height) : 16 / 9;
+  const refH = Math.round(LEFT_W / refAspect);
   const metaH = input.meta.length * 30 + 20;
   const bodyH = Math.max(gridH, refH + 60 + metaH);
   const FOOT = 110;
@@ -65,11 +68,9 @@ async function composeSheet(input: {
   const font = (size: number, weight = 400) =>
     `${weight} ${size}px -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif`;
 
-  // 背景
   ctx.fillStyle = '#0d0f13';
   ctx.fillRect(0, 0, W, H);
 
-  // 头部
   ctx.fillStyle = '#ffffff';
   ctx.font = font(48, 600);
   ctx.fillText(input.title, M, 92);
@@ -83,7 +84,6 @@ async function composeSheet(input: {
   ctx.lineTo(W - M, HEAD - 24);
   ctx.stroke();
 
-  // 左栏：参考图
   let y = HEAD;
   ctx.fillStyle = '#7f8896';
   ctx.font = font(22);
@@ -91,28 +91,20 @@ async function composeSheet(input: {
   const refBoxY = y + 40;
   ctx.fillStyle = '#161a20';
   ctx.fillRect(M, refBoxY, LEFT_W, refH);
-  if (input.reference) {
-    const img = await loadImage(input.reference);
-    if (img) {
-      const ratio = Math.min(LEFT_W / img.width, refH / img.height);
-      const dw = img.width * ratio;
-      const dh = img.height * ratio;
-      ctx.drawImage(img, M + (LEFT_W - dw) / 2, refBoxY + (refH - dh) / 2, dw, dh);
-    }
+  if (refImg) {
+    ctx.drawImage(refImg, M, refBoxY, LEFT_W, refH);
   } else {
     ctx.fillStyle = '#5a626f';
     ctx.font = font(20);
     ctx.fillText('（本稿未关联参考图）', M + 24, refBoxY + 48);
   }
 
-  // 左栏：清单
   ctx.fillStyle = '#cfd6e2';
   ctx.font = font(21);
   input.meta.forEach((line, i) => {
     ctx.fillText(line, M, refBoxY + refH + 52 + i * 30);
   });
 
-  // 右栏：视角网格
   input.views.forEach((view, index) => {
     const col = index % 2;
     const row = Math.floor(index / 2);
@@ -132,7 +124,6 @@ async function composeSheet(input: {
     ctx.fillText(view.label, x, cellY + CELL_IMG_H + 30);
   });
 
-  // 页脚
   ctx.fillStyle = '#6f7a89';
   ctx.font = font(21);
   ctx.fillText(input.footer, M, H - 44);
@@ -150,6 +141,12 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
+/** dataURL → File，用于把渲染结果先存进素材库再送给供应商做图生图 */
+async function dataUrlToFile(dataUrl: string, name: string) {
+  const blob = await (await fetch(dataUrl)).blob();
+  return new File([blob], name, { type: 'image/png' });
+}
+
 export function ViewsModal({
   design,
   vehicle,
@@ -160,23 +157,32 @@ export function ViewsModal({
   onError,
 }: ViewsModalProps) {
   const [selected, setSelected] = useState<string[]>(DEFAULT_KEYS);
-  const [views, setViews] = useState<ViewImage[]>([]);
+  const [structural, setStructural] = useState<ViewImage[]>([]);
+  const [ai, setAi] = useState<ViewImage[]>([]);
+  const [view, setView] = useState<'structural' | 'ai'>('structural');
   const [sheet, setSheet] = useState('');
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
-  /** 是否已配置能图生图的供应商（决定“能否送 AI 精修”的提示） */
-  const [hasEditProvider, setHasEditProvider] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiProgress, setAiProgress] = useState('');
+  /** 能做图生图的供应商（MiniMax H3 / ComfyUI 之类） */
+  const [editor, setEditor] = useState<{ id: string; modelId?: string; name: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [providers, impls] = await Promise.all([api.providers(), api.providerImplementations()]);
-        const runtimes = new Set(providers.filter((p) => p.enabled).map((p) => p.runtime));
-        const capable = impls.some((impl) => runtimes.has(impl.id) && impl.capabilities.includes('image.edit'));
-        if (!cancelled) setHasEditProvider(capable);
+        const providers = await api.providers();
+        const usable = providers
+          .filter((p) => p.enabled)
+          .map((p) => {
+            const model = p.models.find((m) => m.kind === 'image.edit');
+            return model ? { id: p.id, modelId: model.id, name: p.name } : null;
+          })
+          .filter((v): v is { id: string; modelId: string; name: string } => Boolean(v));
+        if (!cancelled) setEditor(usable[0] ?? null);
       } catch {
-        if (!cancelled) setHasEditProvider(false);
+        if (!cancelled) setEditor(null);
       }
     })();
     return () => {
@@ -195,7 +201,34 @@ export function ViewsModal({
     setSheet('');
   };
 
-  /** 逐机位出图并排版；参考图一起贴进版面 */
+  /** 用指定图集重排版面 */
+  const buildSheet = async (kind: 'structural' | 'ai', list: ViewImage[]) => {
+    const loaded = await Promise.all(list.map((item) => loadImage(item.url)));
+    const url = await composeSheet({
+      views: list.map((item, i) => ({ label: item.label, img: loaded[i] })),
+      reference: design.referenceImageUrl,
+      title: `${vehicle.name} · ${design.name}`,
+      subtitle: `${kind === 'ai' ? 'AI 成品图' : '3D 结构效果图'} · 第 ${versionSeq} 版 · ${new Date().toLocaleString('zh-CN')}`,
+      meta: [
+        `车型　${vehicle.name}`,
+        `尺寸　${
+          vehicle.dimensions
+            ? `${Math.round(vehicle.dimensions.length)} × ${Math.round(vehicle.dimensions.width)} × ${Math.round(vehicle.dimensions.height)} mm`
+            : '—'
+        }`,
+        `贴花　${decalCount} 张${surfaces.length ? `（${surfaces.map((s) => SURFACE_LABELS[s]).join('、')}）` : ''}`,
+        `包覆　${design.wrap?.enabled ? '整版包覆' : '无'}`,
+        `视角　${list.map((v) => v.label).join(' / ')}`,
+      ],
+      footer:
+        kind === 'ai'
+          ? `AI 成品图由 ${editor?.name ?? '图生图供应商'} 基于同一份结构图重绘：车身结构与贴花位置沿用 3D 设计稿，施工尺寸仍以「打印校验」的分块页为准。`
+          : `同一份设计稿渲染，结构与贴花位置可直接对应 3D 工作台；毫米级施工尺寸以「打印校验」的分块页为准。`,
+    });
+    setSheet(url);
+  };
+
+  /** 逐机位出结构图 */
   const generate = async () => {
     if (!studio) {
       onError('3D 场景还没准备好');
@@ -213,23 +246,10 @@ export function ViewsModal({
         const url = studio.captureView(preset);
         if (url) shots.push({ label: preset.label, url });
       }
-      setViews(shots);
-      const loaded = await Promise.all(shots.map((shot) => loadImage(shot.url)));
-      const url = await composeSheet({
-        views: shots.map((shot, i) => ({ label: shot.label, img: loaded[i] })),
-        reference: design.referenceImageUrl,
-        title: `${vehicle.name} · ${design.name}`,
-        subtitle: `效果图 · 第 ${versionSeq} 版 · ${new Date().toLocaleString('zh-CN')}`,
-        meta: [
-          `车型　${vehicle.name}`,
-          `尺寸　${vehicle.dimensions ? `${Math.round(vehicle.dimensions.length * 1000)} × ${Math.round(vehicle.dimensions.width * 1000)} × ${Math.round(vehicle.dimensions.height * 1000)} mm` : '—'}`,
-          `贴花　${decalCount} 张${surfaces.length ? `（${surfaces.map((s) => SURFACE_LABELS[s]).join('、')}）` : ''}`,
-          `包覆　${design.wrap?.enabled ? '整版包覆' : '无'}`,
-          `视角　${shots.map((s) => s.label).join(' / ')}`,
-        ],
-        footer: `同一份设计稿渲染，结构与贴花位置可直接对应 3D 工作台；毫米级施工尺寸以「打印校验」的分块页为准。`,
-      });
-      setSheet(url);
+      setStructural(shots);
+      setAi([]);
+      setView('structural');
+      await buildSheet('structural', shots);
     } catch (err) {
       onError((err as Error).message);
     } finally {
@@ -237,13 +257,62 @@ export function ViewsModal({
     }
   };
 
-  /** 把版面存进素材库，后续对话/打印都能引用 */
+  /** 结构图逐张送图生图，回存素材库 */
+  const runAi = async () => {
+    if (!editor) {
+      onError('还没有可用的图生图供应商，请先在设置里配置');
+      return;
+    }
+    if (!structural.length) {
+      onError('先生成结构效果图');
+      return;
+    }
+    setAiBusy(true);
+    const results: ViewImage[] = [];
+    try {
+      for (let i = 0; i < structural.length; i += 1) {
+        const shot = structural[i];
+        setAiProgress(`${i + 1}/${structural.length} · ${shot.label}`);
+        // 视角名里带 "3/4" 这类斜杠，文件名要先清理，否则会被当成路径截断
+        const safeLabel = shot.label.replace(/[\\/:*?"<>|\s]+/g, '-');
+        const file = await dataUrlToFile(shot.url, `view-${safeLabel}.png`);
+        const source = await api.uploadMedia(file);
+        const { asset } = await api.generateMedia({
+          providerId: editor.id,
+          modelId: editor.modelId,
+          sourceImageUrl: source.url,
+          prompt:
+            `<Picture 1> 是一辆${vehicle.name}的${shot.label}渲染图，车身设计见门上的图案。` +
+            `把 <Picture 1> 重绘成摄影棚实拍照片：保留车身轮廓、车窗形状、轮毂样式、以及贴花的图案与位置不变；` +
+            `漆面加入真实反射与高光，保留柔和接触阴影，背景保持深灰渐变。不要添加文字或水印，不要改变车身比例。`,
+          name: `效果图-${shot.label}-AI`,
+        });
+        results.push({ label: shot.label, url: asset.url });
+      }
+      setAi(results);
+      setView('ai');
+      await buildSheet('ai', results);
+      onSaved();
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setAiBusy(false);
+      setAiProgress('');
+    }
+  };
+
+  const switchView = async (next: 'structural' | 'ai') => {
+    const list = next === 'ai' ? ai : structural;
+    if (!list.length) return;
+    setView(next);
+    await buildSheet(next, list);
+  };
+
   const saveAsMedia = async () => {
     if (!sheet) return;
     setSaving(true);
     try {
-      const blob = await (await fetch(sheet)).blob();
-      const file = new File([blob], `效果图-${design.name}-第${versionSeq}版.png`, { type: 'image/png' });
+      const file = await dataUrlToFile(sheet, `效果图-${design.name}-第${versionSeq}版.png`);
       await api.uploadMedia(file);
       onSaved();
       onError('已存入素材中心');
@@ -254,7 +323,6 @@ export function ViewsModal({
     }
   };
 
-  /** 下载到本地（受控环境可能拦截，另有存素材） */
   const download = () => {
     if (!sheet) return;
     const link = document.createElement('a');
@@ -311,28 +379,50 @@ export function ViewsModal({
               说明
             </div>
             <p className="hint" style={{ fontSize: 12, lineHeight: 1.7 }}>
-              这是同一份设计稿的 3D 渲染，结构与贴花位置和 3D 工作台一致；施工尺寸仍以打印校验的 1:1 分块页为准。
-              {hasEditProvider
-                ? '已检测到图片编辑供应商，可把单张视角送 AI 精修（在素材中心里操作）。'
-                : '要出“照片级”成品图，需先在设置 → 媒体模型配置 image.edit 供应商（如 ComfyUI 图生图工作流），当前只输出 3D 结构效果图。'}
+              结构图是同一份设计稿的 3D 渲染，贴花位置与工作台一致。
+              {editor
+                ? `已检测到图生图供应商「${editor.name}」，可把每个视角重绘成实拍质感；重绘只改质感，不改结构与贴花位置。`
+                : '要出实拍质感成品图，需先在设置 → 媒体模型配置 image.edit 供应商。'}
             </p>
           </div>
 
           <div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
-              <button className="primary-btn" onClick={generate} disabled={busy}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
+              <button className="primary-btn" onClick={generate} disabled={busy || aiBusy}>
                 {busy ? '渲染中…' : sheet ? '重新生成' : '生成效果图'}
               </button>
+              <button
+                className="text-btn"
+                onClick={runAi}
+                disabled={!structural.length || aiBusy || !editor}
+                title={editor ? '逐视角送图生图，回存素材' : '未配置图生图供应商'}
+              >
+                {aiBusy ? `AI 精修中 ${aiProgress}` : ai ? '重新精修' : '送 AI 精修'}
+              </button>
+              <div className="spacer" />
+              {structural.length > 0 && (
+                <>
+                  <button
+                    className={view === 'structural' ? 'chip active' : 'chip'}
+                    onClick={() => switchView('structural')}
+                  >
+                    3D 结构
+                  </button>
+                  <button
+                    className={view === 'ai' ? 'chip active' : 'chip'}
+                    onClick={() => switchView('ai')}
+                    disabled={!ai.length}
+                  >
+                    AI 成品{ai.length ? ` ${ai.length}` : ''}
+                  </button>
+                </>
+              )}
               <button className="text-btn" onClick={download} disabled={!sheet}>
                 下载 PNG
               </button>
               <button className="text-btn" onClick={saveAsMedia} disabled={!sheet || saving}>
                 {saving ? '保存中…' : '存为素材'}
               </button>
-              <div className="spacer" />
-              <span className="hint" style={{ fontSize: 11 }}>
-                {sheet ? `${views.length} 个视角 · 含参考图版面` : '未生成'}
-              </span>
             </div>
 
             <div
@@ -353,7 +443,9 @@ export function ViewsModal({
                 <p className="hint" style={{ fontSize: 13, textAlign: 'center' }}>
                   选好视角后点「生成效果图」：
                   <br />
-                  逐机位渲染 → 与参考图合成一张版面 → 可存素材或下载
+                  逐机位渲染 → 与参考图合成一张版面
+                  <br />
+                  再点「送 AI 精修」可把结构图重绘成实拍质感
                 </p>
               )}
             </div>
@@ -362,7 +454,7 @@ export function ViewsModal({
 
         <div className="modal-foot">
           <span style={{ fontSize: 11, color: 'var(--text-3)', marginRight: 'auto' }}>
-            视角只是相机切换，设计稿不会被改动
+            视角只是相机切换，设计稿不会被改动；AI 精修产出的是展示图，不进施工版型
           </span>
           <button className="text-btn" onClick={onClose}>
             关闭

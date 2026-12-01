@@ -36,14 +36,23 @@ function loadWorkflow(fileName?: string): ComfyWorkflow {
 function autoDetect(wf: ComfyWorkflow) {
   const entries = Object.entries(wf);
   const texts = entries.filter(([, n]) => /CLIPTextEncode/i.test(n.class_type));
+  // 有的模型（如 MiniMax-H3-Image）把提示词写在条件节点的 prompt 输入里，没有 CLIPTextEncode
+  const inlinePrompt = entries.filter(([, n]) => typeof n.inputs?.prompt === 'string');
   const samplers = entries.filter(([, n]) => /KSampler|SamplerCustom/i.test(n.class_type));
   const saves = entries.filter(([, n]) => /SaveImage|SaveVideo|VHS_VideoCombine/i.test(n.class_type));
   return {
-    promptNode: texts[0]?.[0],
+    promptNode: texts[0]?.[0] ?? inlinePrompt[0]?.[0],
     negativeNode: texts[1]?.[0],
     seedNode: samplers[0]?.[0],
     outputNode: saves[0]?.[0],
   };
+}
+
+/** 按节点实际拥有的输入名写入提示词（text 或 prompt），不硬编码 */
+function setPrompt(node: ComfyNode, value: string) {
+  if ('text' in node.inputs) node.inputs.text = value;
+  else if ('prompt' in node.inputs) node.inputs.prompt = value;
+  else throw new Error('提示词节点既没有 text 也没有 prompt 输入');
 }
 
 function comfyFetch(ctx: MediaProviderContext, baseUrl: string, pathname: string, init?: RequestInit, timeoutMs = 30_000) {
@@ -135,8 +144,8 @@ export default defineMediaProvider({
       (config.outputNode && wf[config.outputNode] ? config.outputNode : detected.outputNode) ?? undefined;
 
     if (!outputNode) throw new Error('工作流里找不到输出节点（SaveImage）');
-    if (promptNode) wf[promptNode].inputs.text = request.prompt;
-    if (negativeNode && request.negativePrompt !== undefined) wf[negativeNode].inputs.text = request.negativePrompt;
+    if (promptNode) setPrompt(wf[promptNode], request.prompt);
+    if (negativeNode && request.negativePrompt !== undefined) setPrompt(wf[negativeNode], request.negativePrompt);
     if (seedNode) {
       const seed = request.seed ?? Math.floor(Math.random() * 1_000_000_000);
       if ('seed' in wf[seedNode].inputs) wf[seedNode].inputs.seed = seed;

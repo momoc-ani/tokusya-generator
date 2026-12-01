@@ -691,6 +691,7 @@ app.post('/api/media/generate', async (req, reply) => {
     prompt?: string;
     negative?: string;
     sourceImageUrl?: string;
+    name?: string;
   };
   if (!body.prompt) return reply.code(400).send({ error: '缺少 prompt' });
   const provider = listProviders().find((p) => p.id === body.providerId) ?? listProviders()[0];
@@ -702,6 +703,7 @@ app.post('/api/media/generate', async (req, reply) => {
       prompt: body.prompt,
       negativePrompt: body.negative,
       sourceImageUrl: body.sourceImageUrl,
+      name: body.name,
     });
     return { ...result, asset: result.assets[0] };
   } catch (err) {

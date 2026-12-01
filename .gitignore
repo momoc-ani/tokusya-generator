@@ -4,8 +4,12 @@ dist/
 *.log
 
 # 运行时数据（设计稿、上传素材、版本快照）不入库
-apps/api/data/
+# 例外：ComfyUI API 工作流是交付物，随仓库走
+apps/api/data/*
 !apps/api/data/.gitkeep
+!apps/api/data/workflows/
+apps/api/data/workflows/*
+!apps/api/data/workflows/*.api.json
 
 # 本地环境变量（模型网关密钥等）
 .env
