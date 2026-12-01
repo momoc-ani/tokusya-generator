@@ -12,6 +12,8 @@ import {
   listVehiclePanels,
   SURFACE_LABELS,
   MEDIA_CONTRACT_DOC,
+  mirrorDecalsToOtherSide,
+  hasMirroredCopy,
   type ChatEvent,
   type ChatMetrics,
   type DesignDoc,
@@ -238,6 +240,46 @@ app.post('/api/designs/:id/anchors', async (req, reply) => {
     updatedAt: new Date().toISOString(),
   };
   return persistDesign(next);
+});
+
+/** 左右镜像构图：把一侧的贴花搬到另一侧，位置取反、图案翻转、旋转取反 */
+app.post('/api/designs/:id/mirror-side', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  const body = (req.body ?? {}) as { from?: SurfaceId; flipArtwork?: boolean; replace?: boolean };
+
+  // 没指定就从“贴花更多的那一侧”源出
+  const left = design.decals.filter((d) => d.surface === 'left').length;
+  const right = design.decals.filter((d) => d.surface === 'right').length;
+  const from: SurfaceId = body.from ?? (left >= right ? 'left' : 'right');
+  if (from !== 'left' && from !== 'right') {
+    return reply.code(400).send({ error: '只有左侧身和右侧身可以互相镜像' });
+  }
+  if (!design.decals.some((d) => d.surface === from)) {
+    return reply.code(400).send({ error: '该侧还没有贴花可以镜像' });
+  }
+
+  const stamp = Date.now().toString(36);
+  const decals = mirrorDecalsToOtherSide(design.decals, from, {
+    makeId: (i) => `dec_mirror_${stamp}_${i}`,
+    flipArtwork: body.flipArtwork ?? true,
+  });
+
+  const next: DesignDoc = {
+    ...design,
+    decals,
+    // 目标侧也要有锚点，否则打印锚点会缺
+    anchors: [
+      ...design.anchors,
+      ...defaultAnchorsForSurface(from === 'left' ? 'right' : 'left').filter(
+        (a) =>
+          !design.anchors.some((x) => x.surface === a.surface && x.label === a.label),
+      ),
+    ],
+    updatedAt: new Date().toISOString(),
+  };
+  return { design: persistDesign(next), mirrored: hasMirroredCopy(decals, from) };
 });
 
 app.patch('/api/designs/:id/anchors/:anchorId', async (req, reply) => {

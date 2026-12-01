@@ -193,6 +193,12 @@ export const api = {
   importMedia: (url: string) =>
     request<MediaAsset>('/api/media/import', { method: 'POST', body: JSON.stringify({ url }) }),
   deleteMedia: (id: string) => request<{ ok: boolean }>(`/api/media/${id}`, { method: 'DELETE' }),
+  mirrorSide: (id: string, from?: 'left' | 'right') =>
+    request<{ design: DesignDoc; mirrored: boolean }>(`/api/designs/${id}/mirror-side`, {
+      method: 'POST',
+      body: JSON.stringify({ from }),
+    }),
+
   generateMedia: (body: {
     providerId?: string;
     modelId?: string;

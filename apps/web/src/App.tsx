@@ -289,6 +289,22 @@ export default function App() {
         <button className="ghost-btn" onClick={() => setModal('photo')} title="用实车照片标定板件建稿">
           照片建稿
         </button>
+        <button
+          className="ghost-btn"
+          onClick={async () => {
+            if (!design) return;
+            try {
+              const res = await api.mirrorSide(design.id);
+              setDesignState(res.design);
+              notify(res.mirrored ? '已镜像到另一侧（位置取反、图案翻转）' : '镜像未生效');
+            } catch (err) {
+              notify((err as Error).message, true);
+            }
+          }}
+          title="把一侧的构图镜像到另一侧：位置取反、图案水平翻转、旋转取反"
+        >
+          镜像另一侧
+        </button>
         <button className="ghost-btn" onClick={() => setModal('views')} title="按多个机位出图并与参考图合成版面">
           效果图
         </button>
