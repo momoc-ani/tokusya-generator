@@ -272,3 +272,59 @@ describe('照片实测尺寸优先于板件资料', () => {
     expect(sheet.heightMm).toBe(710);
   });
 });
+
+describe('刀线专色 PDF', () => {
+  it('每块板件一页，专色名 CutContour，服务端回读自检通过', async () => {
+    const manifest = await mod.exportCutPdf(baseDesign(), vehicle);
+    expect(manifest.url).toMatch(/\.pdf$/);
+    expect(manifest.pages).toHaveLength(vehicle.panels!.length);
+    expect(manifest.spot).toEqual({ name: 'CutContour', colorspace: 'Separation', tint: '100%' });
+    expect(manifest.verified.separation).toBe(true);
+    expect(manifest.verified.spotName).toBe('CutContour');
+    expect(manifest.verified.pages).toBe(vehicle.panels!.length);
+
+    const pdf = fs.readFileSync(
+      path.join(process.env.TOKUSYA_DATA_DIR!, 'prints', path.basename(manifest.url)),
+      'latin1',
+    );
+    expect(pdf).toContain('[ /Separation /CutContour /DeviceCMYK');
+    expect(pdf).toContain('/CS0 cs');
+    expect(pdf).not.toMatch(/\bRG\b|\brg\b/);
+  });
+
+  it('刀线矩形与板件 SVG 的刀线层完全重合（两张叠放能对齐）', async () => {
+    const design = baseDesign();
+    const panels = await mod.exportPanelSheets(design, vehicle);
+    const cut = await mod.exportCutPdf(design, vehicle);
+
+    const svg = fs.readFileSync(
+      path.join(process.env.TOKUSYA_DATA_DIR!, 'prints', path.basename(panels.panels[0].url)),
+      'utf8',
+    );
+    const svgRect = /<g id="cutline"[^>]*>\s*<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/.exec(svg);
+    expect(svgRect).not.toBeNull();
+
+    const pdf = fs.readFileSync(
+      path.join(process.env.TOKUSYA_DATA_DIR!, 'prints', path.basename(cut.url)),
+      'latin1',
+    );
+    const stream = /stream\n([\s\S]*?)\nendstream/.exec(pdf)![1];
+    const m = /([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re/.exec(stream)!;
+    const pt2mm = 25.4 / 72;
+    const pdfX = Number(m[1]) * pt2mm;
+    const pdfY = Number(m[2]) * pt2mm;
+    const pdfW = Number(m[3]) * pt2mm;
+    const pdfH = Number(m[4]) * pt2mm;
+    const pageHmm = cut.pages[0].paperMm[1];
+
+    expect(pdfX).toBeCloseTo(Number(svgRect![1]), 1);
+    expect(pageHmm - (pdfY + pdfH)).toBeCloseTo(Number(svgRect![2]), 1);
+    expect(pdfW).toBeCloseTo(Number(svgRect![3]), 1);
+    expect(pdfH).toBeCloseTo(Number(svgRect![4]), 1);
+  });
+
+  it('没有板件资料时给出明确错误，而不是生成空 PDF', async () => {
+    const bare = { ...vehicle, panels: [] } as VehicleSpec;
+    await expect(mod.exportCutPdf(baseDesign(), bare)).rejects.toThrow(/板件资料/);
+  });
+});

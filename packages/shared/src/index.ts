@@ -7,3 +7,4 @@ export * from './nest';
 export * from './jobs';
 export * from './commentAnchor';
 export * from './preflight';
+export * from './cutPdf';

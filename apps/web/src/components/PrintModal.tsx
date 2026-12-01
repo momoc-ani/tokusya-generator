@@ -44,6 +44,8 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
   const [busy, setBusy] = useState(false);
   const [measured, setMeasured] = useState<Record<string, string>>({});
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+  const [cutPdf, setCutPdf] = useState<Awaited<ReturnType<typeof api.cutPdf>> | null>(null);
+  const [cutBusy, setCutBusy] = useState(false);
   const [preflightBusy, setPreflightBusy] = useState(false);
 
   /** 打开打印弹窗就先跑一遍，避免「点了导出才想起来没检查」 */
@@ -227,6 +229,23 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
           <button className="ghost-btn" onClick={() => void exportPanels()} disabled={busy}>
             板件出图
           </button>
+          <button
+            className="ghost-btn"
+            disabled={cutBusy}
+            title="刀线写成 Separation /CutContour 专色通道，供割字机识别"
+            onClick={async () => {
+              setCutBusy(true);
+              try {
+                setCutPdf(await api.cutPdf(design.id));
+              } catch (err) {
+                onError((err as Error).message);
+              } finally {
+                setCutBusy(false);
+              }
+            }}
+          >
+            {cutBusy ? '生成中…' : '刀线专色 PDF'}
+          </button>
           <button className="ghost-btn" onClick={() => void bakeAll()} disabled={!!baking}>
             {baking ? `烘焙 ${baking}…` : '烘焙整版图'}
           </button>
@@ -271,6 +290,37 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
               </span>
             </div>
           </div>
+
+          {cutPdf && (
+            <div className="preflight">
+              <div className="calib-head">
+                <b>刀线专色 PDF</b>
+                <span className={cutPdf.verified.separation ? 'pill ok' : 'pill'} style={cutPdf.verified.separation ? undefined : { color: 'var(--danger)' }}>
+                  {cutPdf.verified.separation ? `Separation /${cutPdf.spot.name} · ${cutPdf.spot.tint}` : '未写入专色'}
+                </span>
+                <div className="spacer" />
+                <a className="ghost-btn" href={cutPdf.url} target="_blank" rel="noreferrer">
+                  打开 PDF
+                </a>
+              </div>
+              <ul className="preflight-list">
+                <li className="preflight-pass">
+                  <b>
+                    {cutPdf.verified.pages} 页 · {cutPdf.verified.mediaBoxMm[0]?.[0]}×{cutPdf.verified.mediaBoxMm[0]?.[1]}mm
+                  </b>
+                  <span>
+                    服务端回读自检：专色名 {cutPdf.verified.spotName}，文件 {cutPdf.code}.pdf；与同页板件 SVG 叠放即可裁切
+                  </span>
+                </li>
+                {cutPdf.warnings.map((w) => (
+                  <li key={w} className="preflight-warn">
+                    <b>提示</b>
+                    <span>{w}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="preflight">
             <div className="calib-head">

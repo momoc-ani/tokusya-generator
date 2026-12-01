@@ -14,6 +14,7 @@ import {
 import { DATA_DIR, MEDIA_DIR, newId } from '../store';
 import { panelSizeFor } from '../photo/draft';
 import { nestOnRoll } from '@tokusya/shared';
+import { buildCutPdf, inspectCutPdf, SPOT_COLOR_NAME, type CutPage } from '@tokusya/shared';
 import {
   findSeamCrossings,
   panelSeamEdges,
@@ -848,15 +849,9 @@ function pickPanelPaper(widthMm: number, heightMm: number): { w: number; h: numb
   return { ...fallback, key: 'A3' };
 }
 
-async function renderPanelSvg(
-  design: DesignDoc,
-  vehicle: VehicleSpec,
-  panel: PanelSpec,
-  code: string,
-  allSeams: SeamCrossing[] = [],
-): Promise<{ svg: string; sheet: Omit<PanelSheet, 'url'> }> {
+/** 板件出图版面：纸张、比例、画幅位置与刀线矩形（SVG 与刀线 PDF 共用，保证两者叠得上） */
+function panelSheetLayout(design: DesignDoc, vehicle: VehicleSpec, panel: PanelSpec) {
   const real = panelRealSize(design, vehicle, panel, panel.surface);
-  // 板件级回填：余量覆盖全局出血，偏移按 -x / -y 平移内容
   const comp = panelCompensation(design, panel.id);
   const bleed = comp.bleedMm;
   const withBleedW = real.widthMm + bleed * 2;
@@ -873,15 +868,45 @@ async function renderPanelSvg(
 
   const surfaceW = real.surfaceWidthMm;
   const surfaceH = real.surfaceHeightMm;
-  const [u0, u1] = panel.uRange;
-  const [v0, v1] = panel.vRange;
-  const panelX = Math.min(u0, u1) * surfaceW;
-  const panelY = Math.min(v0, v1) * surfaceH;
+  const panelX = Math.min(panel.uRange[0], panel.uRange[1]) * surfaceW;
+  const panelY = Math.min(panel.vRange[0], panel.vRange[1]) * surfaceH;
 
   const toPanel = (xMm: number, yMm: number): [number, number] => [
     artX + (xMm - panelX + bleed) * scale,
     artY + (yMm - panelY + bleed) * scale,
   ];
+
+  const [ax0, ay0] = toPanel(panelX, panelY);
+  const [ax1, ay1] = toPanel(panelX + real.widthMm, panelY + real.heightMm);
+
+  return {
+    real,
+    comp,
+    bleed,
+    paper,
+    scale,
+    artX,
+    artY,
+    artW,
+    artH,
+    surfaceW,
+    surfaceH,
+    panelX,
+    panelY,
+    toPanel,
+    cutRect: { x: ax0, y: ay0, w: ax1 - ax0, h: ay1 - ay0 },
+  };
+}
+
+async function renderPanelSvg(
+  design: DesignDoc,
+  vehicle: VehicleSpec,
+  panel: PanelSpec,
+  code: string,
+  allSeams: SeamCrossing[] = [],
+): Promise<{ svg: string; sheet: Omit<PanelSheet, 'url'> }> {
+  const layout = panelSheetLayout(design, vehicle, panel);
+  const { real, comp, bleed, paper, scale, artX, artY, artW, artH, surfaceW, surfaceH, panelX, panelY, toPanel } = layout;
 
   const decals = (design.decals ?? []).filter((decal) => decal.visible && decal.surface === panel.surface);
   const decalMarkup: string[] = [];
@@ -903,8 +928,9 @@ async function renderPanelSvg(
     );
   }
 
-  const [ax0, ay0] = toPanel(panelX, panelY);
-  const [ax1, ay1] = toPanel(panelX + real.widthMm, panelY + real.heightMm);
+  const { x: ax0, y: ay0, w: cutW, h: cutH } = layout.cutRect;
+  const ax1 = ax0 + cutW;
+  const ay1 = ay0 + cutH;
 
   const cornerLabels = ['P1', 'P2', 'P3', 'P4'];
   const corners: Array<[number, number]> = [
@@ -927,7 +953,12 @@ async function renderPanelSvg(
 
   const referenceMarkup = (panel.referencePoints ?? [])
     .map((point) => {
-      const [x, y] = toPanel(Math.min(u0, u1) * surfaceW + Math.abs(point.u - Math.min(u0, u1)) * surfaceW, Math.min(v0, v1) * surfaceH + Math.abs(point.v - Math.min(v0, v1)) * surfaceH);
+      const pMinU = Math.min(panel.uRange[0], panel.uRange[1]);
+      const pMinV = Math.min(panel.vRange[0], panel.vRange[1]);
+      const [x, y] = toPanel(
+        pMinU * surfaceW + Math.abs(point.u - pMinU) * surfaceW,
+        pMinV * surfaceH + Math.abs(point.v - pMinV) * surfaceH,
+      );
       return `<g>
         <circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="3" fill="none" stroke="#e5322d" stroke-width="0.4" stroke-dasharray="1.5 1.2"/>
         <text x="${(x + 4).toFixed(2)}" y="${(y + 6).toFixed(2)}" font-size="4.6" fill="#e5322d" font-family="${FONT}">${esc(point.label)}</text>
@@ -1146,6 +1177,73 @@ export async function exportPanelSheets(design: DesignDoc, vehicle: VehicleSpec)
     paper: sheets.length ? `${sheets[0].paperKey}` : 'A3',
     panels: sheets,
     seams,
+    warnings,
+  };
+}
+
+/* ------------------------------ 刀线专色 PDF ------------------------------ */
+
+export interface CutPdfManifest {
+  code: string;
+  designId: string;
+  designName: string;
+  vehicleName: string;
+  url: string;
+  pages: Array<{ panelId: string; panelName: string; paperMm: [number, number] }>;
+  spot: { name: string; colorspace: 'Separation'; tint: string };
+  /** 服务端回读生成的文件自检：专色名、页数、页面尺寸 */
+  verified: ReturnType<typeof inspectCutPdf>;
+  warnings: string[];
+}
+
+/**
+ * 刀线专色 PDF：刀线写成 Separation /CutContour，可与同编号板件 SVG 叠放。
+ * 版面沿用 panelSheetLayout，保证刀线与板件出图位置一致。
+ */
+export async function exportCutPdf(design: DesignDoc, vehicle: VehicleSpec): Promise<CutPdfManifest> {
+  const panels = vehicle.panels ?? [];
+  if (!panels.length) throw new Error('该车型还没有板件资料，先补板件再出刀线');
+
+  const warnings: string[] = [];
+  const pages: CutPage[] = [];
+  const pageInfo: CutPdfManifest['pages'] = [];
+
+  for (const panel of panels) {
+    const layout = panelSheetLayout(design, vehicle, panel);
+    const polylines = (design.cutPaths ?? [])
+      .filter((cut) => cut.surface === panel.surface && cut.points.length > 1)
+      .map((cut) => cut.points.map(([x, y]) => layout.toPanel(x * layout.surfaceW, y * layout.surfaceH) as [number, number]));
+
+    pages.push({
+      widthMm: layout.paper.w,
+      heightMm: layout.paper.h,
+      rects: [{ x: layout.cutRect.x, y: layout.cutRect.y, w: layout.cutRect.w, h: layout.cutRect.h }],
+      polylines,
+    });
+    pageInfo.push({ panelId: panel.id, panelName: panel.name, paperMm: [layout.paper.w, layout.paper.h] });
+  }
+
+  if (!(design.cutPaths ?? []).length) warnings.push('设计稿里没有手画刀线，PDF 只含板件外框刀线。');
+
+  const code = `TKP-${newId('').slice(0, 8).toUpperCase()}-CUT`;
+  const pdf = buildCutPdf(pages);
+  fs.mkdirSync(PRINT_DIR, { recursive: true });
+  const fileName = `${code}.pdf`;
+  const file = path.join(PRINT_DIR, fileName);
+  fs.writeFileSync(file, pdf, 'latin1');
+
+  const verified = inspectCutPdf(fs.readFileSync(file, 'latin1'));
+  if (!verified.separation) throw new Error('刀线 PDF 自检失败：没有写进专色通道');
+
+  return {
+    code,
+    designId: design.id,
+    designName: design.name,
+    vehicleName: vehicle.name,
+    url: `/prints/${fileName}`,
+    pages: pageInfo,
+    spot: { name: verified.spotName ?? SPOT_COLOR_NAME, colorspace: 'Separation', tint: '100%' },
+    verified,
     warnings,
   };
 }

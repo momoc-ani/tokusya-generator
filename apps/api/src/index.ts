@@ -76,6 +76,7 @@ import { isShareActive, shareDaysLeft, sharePath, shareStore, type ShareComment 
 import {
   computeSheetFrame,
   exportPanelSheets,
+  exportCutPdf,
   exportNestSheet,
   exportPrintSheets,
   exportTiledSheets,
@@ -753,6 +754,18 @@ app.post('/api/designs/:id/print/panels', async (req, reply) => {
 });
 
 /** 1:1 分块打印包：按页出图，带拼版号、接缝重叠与对位标记 */
+/** 刀线专色 PDF：Separation /CutContour，供割字机识别 */
+app.post('/api/designs/:id/print/cut-pdf', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  try {
+    return await exportCutPdf(design, resolveVehicle(design.vehicleId));
+  } catch (err) {
+    return reply.code(400).send({ error: (err as Error).message });
+  }
+});
+
 app.post('/api/designs/:id/print/tiles', async (req, reply) => {
   const { id } = req.params as { id: string };
   const design = getDesign(id);

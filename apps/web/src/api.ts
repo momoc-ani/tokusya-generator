@@ -14,6 +14,15 @@ import type {
   SurfaceId,
 } from '@tokusya/shared';
 
+export type CutPdfManifest = {
+  code: string;
+  url: string;
+  pages: Array<{ panelId: string; panelName: string; paperMm: [number, number] }>;
+  spot: { name: string; colorspace: 'Separation'; tint: string };
+  verified: { separation: boolean; spotName: string | null; pages: number; mediaBoxMm: Array<[number, number]> };
+  warnings: string[];
+};
+
 export type ShareLink = {
   token: string;
   designId: string;
@@ -217,6 +226,9 @@ export const api = {
   listShares: (id: string) => request<ShareLink[]>(`/api/designs/${id}/shares`),
 
   preflight: (id: string) => request<PreflightReport>(`/api/designs/${id}/preflight`),
+
+  /** 刀线专色 PDF（Separation /CutContour） */
+  cutPdf: (id: string) => request<CutPdfManifest>(`/api/designs/${id}/print/cut-pdf`, { method: 'POST' }),
 
   /** 工作台侧：各分享链接下的批注（编号与分享页一致） */
   designComments: (id: string) => request<DesignCommentLinks>(`/api/designs/${id}/comments`),
