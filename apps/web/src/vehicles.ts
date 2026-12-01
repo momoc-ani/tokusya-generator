@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { VEHICLES, type VehicleSpec } from '@tokusya/shared';
 
-async function fetchVehicles(): Promise<VehicleSpec[]> {
+async function fetchVehicles(): Promise<{ list: VehicleSpec[]; error?: string }> {
   try {
     const res = await fetch('/api/vehicles');
-    if (!res.ok) throw new Error(String(res.status));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const list = (await res.json()) as VehicleSpec[];
-    return list.length ? list : VEHICLES;
-  } catch {
-    return VEHICLES;
+    if (!Array.isArray(list) || !list.length) throw new Error('接口返回空车系列表');
+    return { list };
+  } catch (err) {
+    // 保留内置车系兜底，但必须把失败暴露出去，避免三个入口静默不一致
+    return { list: VEHICLES, error: (err as Error).message };
   }
 }
 
@@ -16,10 +18,12 @@ async function fetchVehicles(): Promise<VehicleSpec[]> {
 export function useVehicles() {
   const [vehicles, setVehicles] = useState<VehicleSpec[]>(VEHICLES);
   const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const list = await fetchVehicles();
+    const { list, error: loadError } = await fetchVehicles();
     setVehicles(list);
+    setError(loadError ?? null);
     setReady(true);
     return list;
   }, []);
@@ -28,7 +32,7 @@ export function useVehicles() {
     void refresh();
   }, [refresh]);
 
-  return { vehicles, ready, refresh };
+  return { vehicles, ready, error, refresh };
 }
 
 export function findVehicle(vehicles: VehicleSpec[], id: string): VehicleSpec {

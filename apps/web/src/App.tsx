@@ -30,7 +30,7 @@ const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
 export default function App() {
   const [design, setDesignState] = useState<DesignDoc | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const { vehicles, refresh: refreshVehicles } = useVehicles();
+  const { vehicles, error: vehiclesError, refresh: refreshVehicles } = useVehicles();
   const [conversationId, setConversationId] = useState('');
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [media, setMedia] = useState<MediaAsset[]>([]);
@@ -74,6 +74,12 @@ export default function App() {
     setVersions(detail.versions);
     window.localStorage.setItem(LAST_CONVERSATION_KEY, id);
   }, []);
+
+  useEffect(() => {
+    if (vehiclesError) {
+      notify(`车系列表加载失败（${vehiclesError}），当前仅显示内置车系`, true);
+    }
+  }, [vehiclesError, notify]);
 
   useEffect(() => {
     (async () => {

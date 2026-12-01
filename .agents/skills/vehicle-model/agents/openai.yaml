@@ -1,0 +1,4 @@
+interface:
+  display_name: "车辆资料与三维建模"
+  short_description: "按车型年款核对公开资料与尺寸，自动生成可用于痛车设计预览的三维车模"
+  default_prompt: "用 $vehicle-model 搜集指定车型的官方尺寸和外形参考，并生成可旋转查看的 GLB 车模。"
