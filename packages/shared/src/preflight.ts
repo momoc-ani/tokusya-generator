@@ -71,6 +71,50 @@ export function crossedSeams(footprint: ReturnType<typeof decalFootprint>, seams
   return { count: crossedU.length + crossedV.length, us: crossedU, vs: crossedV };
 }
 
+/* --------------------------------- 色彩与专色 -------------------------------- */
+
+export type Cmyk = { c: number; m: number; y: number; k: number };
+
+function hexToRgb(hex: string): [number, number, number] {
+  const v = hex.replace('#', '');
+  const full = v.length === 3 ? v.split('').map((c) => c + c).join('') : v;
+  return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16) || 0) as [number, number, number];
+}
+
+/** sRGB → CMYK（无色彩管理，GCR 简单换算；只用于提示墨量与印前风险） */
+export function rgbToCmyk(hex: string): Cmyk {
+  const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
+  const k = 1 - Math.max(r, g, b);
+  if (k >= 1) return { c: 0, m: 0, y: 0, k: 100 };
+  const pct = (v: number) => Math.round(((1 - v - k) / (1 - k)) * 100);
+  return { c: pct(r), m: pct(g), y: pct(b), k: Math.round(k * 100) };
+}
+
+/**
+ * 总墨量（TAC）上限：按「不做减黑（GCR）」的四色直接叠印估算。
+ * 带 GCR 的换算会把数值压得很低、永远碰不到上限，那就成了装饰性检查；
+ * 这里取最坏情况，涂布纸 ≤300%、非涂布纸 ≤260%。
+ */
+export function totalInk(hex: string): number {
+  const [r, g, b] = hexToRgb(hex);
+  return Math.round(((255 - r) + (255 - g) + (255 - b)) / 255 * 100);
+}
+
+/** 标准 100% 单色刀线：印厂认的 CutContour 就是这类纯色 */
+const PURE_PROCESS: Record<string, string> = {
+  '#ff00ff': 'M100（洋红）',
+  '#00ffff': 'C100（青）',
+  '#ffff00': 'Y100（黄）',
+  '#000000': 'K100（黑）',
+};
+
+/** 返回纯色专色名；不是 100% 单色则返回 null */
+export function pureProcessColorName(hex: string): string | null {
+  const norm = '#' + hex.replace('#', '').toLowerCase();
+  const full = norm.length === 4 ? '#' + norm.slice(1).split('').map((c) => c + c).join('') : norm;
+  return PURE_PROCESS[full] ?? null;
+}
+
 /** 两个十六进制色差（0–255 欧氏距离），用于判断刀线是否够显眼 */
 export function colorDistance(a: string, b: string): number {
   const parse = (hex: string) => {
@@ -373,7 +417,52 @@ export function runPreflight(input: PreflightInput): PreflightReport {
     });
   }
 
-  // 11. 刀线可识别
+  // 11. 色彩空间：出图链是 sRGB，深色还要看总墨量
+  const tac = totalInk(input.paint.color);
+  const cmyk = rgbToCmyk(input.paint.color);
+  const swatch = `C${cmyk.c} M${cmyk.m} Y${cmyk.y} K${cmyk.k}`;
+  if (tac >= 290) {
+    items.push({
+      id: 'color-space',
+      level: 'fail',
+      title: `叠印墨量 ${tac}%，接近四色满版`,
+      detail: `主色 ${input.paint.color} 折算 ${swatch}：不做减黑时四色几乎叠满，深色大面会透背、干燥慢；深色改用单黑（K 通道）或让印厂做 GCR`,
+    });
+  } else if (tac >= 260) {
+    items.push({
+      id: 'color-space',
+      level: 'warn',
+      title: `叠印墨量 ${tac}%，超过非涂布纸上限`,
+      detail: `主色 ${input.paint.color} 折算 ${swatch}：涂布纸 300% 封顶，非涂布纸要压到 260% 以内，深色面尤其注意`,
+    });
+  } else {
+    items.push({
+      id: 'color-space',
+      level: 'pass',
+      title: `总墨量 ${tac}%（${swatch}）`,
+      detail: '出图链是 sRGB，目前没有做 CMYK 转换；印厂要 CMYK 出片时按这个值转，大面积高饱和色会偏暗',
+    });
+  }
+
+  // 12. 专色刀线
+  const pureName = pureProcessColorName(print.cutLineColor);
+  if (pureName) {
+    items.push({
+      id: 'cutline-spot',
+      level: 'pass',
+      title: `刀线 ${print.cutLineColor} = ${pureName}`,
+      detail: '符合 CutContour 惯例；导出 PDF 时要建成专色并命名 CutContour（画面上一条粉线印厂认不出来）',
+    });
+  } else {
+    items.push({
+      id: 'cutline-spot',
+      level: 'warn',
+      title: `刀线 ${print.cutLineColor} 不是 100% 单色`,
+      detail: '专色刀线要用 100% 单色（M100 #ff00ff / C100 / Y100），否则印厂的割字机识别不到；改完记得在 PDF 里命名为 CutContour',
+    });
+  }
+
+  // 13. 刀线可识别
   const contrast = colorDistance(print.cutLineColor, input.paint.color);
   if (contrast >= 60) {
     items.push({ id: 'cutline', level: 'pass', title: `刀线 ${print.cutLineColor}`, detail: `与车身色差 ${contrast}，够显眼` });

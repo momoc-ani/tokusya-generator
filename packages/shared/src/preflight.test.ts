@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   bPillarZones,
+  pureProcessColorName,
+  rgbToCmyk,
+  totalInk,
   colorDistance,
   crossedSeams,
   decalFootprint,
@@ -359,5 +362,68 @@ describe('程序化车型 xpeng-g6 的板件数据', () => {
       base({ panels, decals: [decal({ name: '角色立绘', surface: 'right', u: -0.28, width: 0.2 })] }),
     );
     expect(pick(inside, 'composition-pillar').level).toBe('pass');
+  });
+});
+
+describe('CMYK 与总墨量', () => {
+  it('基础折算：黑=K100、白=0、纯红=M100 Y100', () => {
+    expect(rgbToCmyk('#000000')).toEqual({ c: 0, m: 0, y: 0, k: 100 });
+    expect(rgbToCmyk('#ffffff')).toEqual({ c: 0, m: 0, y: 0, k: 0 });
+    expect(rgbToCmyk('#ff0000')).toEqual({ c: 0, m: 100, y: 100, k: 0 });
+  });
+
+  it('浅灰车身略黑：C4 M3 Y0 K6（与接口显示一致）', () => {
+    expect(rgbToCmyk('#e6e8ef')).toEqual({ c: 4, m: 3, y: 0, k: 6 });
+  });
+
+  it('墨量按不做减黑估算，黑=300%、白=0%、红=200%', () => {
+    expect(totalInk('#000000')).toBe(300);
+    expect(totalInk('#ffffff')).toBe(0);
+    expect(totalInk('#ff0000')).toBe(200);
+  });
+
+  it('深色 #101018 墨量 278%（落在 warn 区），浅灰 25%', () => {
+    expect(totalInk('#101018')).toBe(278);
+    expect(totalInk('#e6e8ef')).toBe(25);
+  });
+
+  it('墨量分档：≥290 fail、260–289 warn、更低 pass', () => {
+    expect(pick(runPreflight(base({ paint: { color: '#000000' } })), 'color-space').level).toBe('fail');
+    const mid = pick(runPreflight(base({ paint: { color: '#101018' } })), 'color-space');
+    expect(mid.level).toBe('warn');
+    expect(mid.title).toContain('278');
+    expect(pick(runPreflight(base({ paint: { color: '#e6e8ef' } })), 'color-space').level).toBe('pass');
+  });
+
+  it('pass 时也说明出图链仍是 sRGB', () => {
+    const item = pick(runPreflight(base({ paint: { color: '#e6e8ef' } })), 'color-space');
+    expect(item.detail).toContain('sRGB');
+  });
+});
+
+describe('专色刀线', () => {
+  it('认 100% 单色：洋红/青/黄/黑，大小写与三位缩写都认', () => {
+    expect(pureProcessColorName('#ff00ff')).toBe('M100（洋红）');
+    expect(pureProcessColorName('#FF00FF')).toBe('M100（洋红）');
+    expect(pureProcessColorName('#f0f')).toBe('M100（洋红）');
+    expect(pureProcessColorName('#00ffff')).toBe('C100（青）');
+    expect(pureProcessColorName('#000000')).toBe('K100（黑）');
+  });
+
+  it('杂色不算专色刀线', () => {
+    expect(pureProcessColorName('#1abc9c')).toBeNull();
+    expect(pureProcessColorName('#ff00fe')).toBeNull();
+  });
+
+  it('默认刀线 #ff00ff → 提示建成专色 CutContour', () => {
+    const item = pick(runPreflight(base()), 'cutline-spot');
+    expect(item.level).toBe('pass');
+    expect(item.detail).toContain('CutContour');
+  });
+
+  it('刀线改成杂色 → warn 并指向割字机识别不到', () => {
+    const item = pick(runPreflight(base({ print: print({ cutLineColor: '#1abc9c' }) })), 'cutline-spot');
+    expect(item.level).toBe('warn');
+    expect(item.detail).toContain('割字机');
   });
 });
