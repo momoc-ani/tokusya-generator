@@ -169,7 +169,11 @@ export const api = {
   listJobs: () =>
     request<{ jobs: JobRecord[]; summary: Record<string, number> }>('/api/jobs'),
 
-  enqueueJob: (body: { type: 'nest' | 'panels' | 'tiles'; designId: string; params?: Record<string, unknown> }) =>
+  enqueueJob: (body: {
+    type: 'nest' | 'panels' | 'tiles' | 'ai-views';
+    designId: string;
+    params?: Record<string, unknown>;
+  }) =>
     request<{ job: JobRecord; summary: Record<string, number> }>('/api/jobs', {
       method: 'POST',
       body: JSON.stringify(body),

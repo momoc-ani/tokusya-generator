@@ -10,6 +10,9 @@ import {
 } from '@tokusya/shared';
 import { DATA_DIR, newId } from './store';
 import { exportNestSheet, exportPanelSheets, exportTiledSheets } from './media/print';
+import { generateWithProvider } from './media/adapters';
+import { listProviders } from './store';
+import { buildAiViewPrompt, type AiViewSource } from '@tokusya/shared';
 import { resolveVehicle } from './vehicles';
 import { getDesign } from './store';
 
@@ -30,7 +33,14 @@ interface RunnerResult {
   data?: unknown;
 }
 
-type Runner = (job: JobRecord) => Promise<RunnerResult>;
+interface RunnerContext {
+  /** 上报进度（0–100）与说明，界面实时刷新 */
+  progress: (percent: number, message: string) => void;
+  /** 任务是否已被取消：长任务在每一步之间检查，避免跑完才发现白干 */
+  isCanceled: () => boolean;
+}
+
+type Runner = (job: JobRecord, ctx: RunnerContext) => Promise<RunnerResult>;
 
 function loadJobs(): JobRecord[] {
   try {
@@ -65,7 +75,7 @@ function persist() {
 
 const runners: Record<JobType, Runner> = {
   /** 卷材排版 */
-  nest: async (job) => {
+  nest: async (job, _ctx) => {
     const design = getDesign(job.designId);
     if (!design) throw new Error('设计稿不存在');
     const vehicle = resolveVehicle(design.vehicleId);
@@ -80,7 +90,7 @@ const runners: Record<JobType, Runner> = {
     };
   },
   /** 板件逐块出图 */
-  panels: async (job) => {
+  panels: async (job, _ctx) => {
     const design = getDesign(job.designId);
     if (!design) throw new Error('设计稿不存在');
     const vehicle = resolveVehicle(design.vehicleId);
@@ -92,7 +102,7 @@ const runners: Record<JobType, Runner> = {
     };
   },
   /** 1:1 分块 */
-  tiles: async (job) => {
+  tiles: async (job, _ctx) => {
     const design = getDesign(job.designId);
     if (!design) throw new Error('设计稿不存在');
     const vehicle = resolveVehicle(design.vehicleId);
@@ -103,11 +113,68 @@ const runners: Record<JobType, Runner> = {
       data: manifest,
     };
   },
+  /** AI 精修：逐视角调图生图供应商，长任务，进度按视角数推进 */
+  'ai-views': async (job, ctx) => {
+    const design = getDesign(job.designId);
+    if (!design) throw new Error('设计稿不存在');
+    const vehicle = resolveVehicle(design.vehicleId);
+    const sources = (job.params.sources as AiViewSource[] | undefined) ?? [];
+    if (!sources.length) throw new Error('没有可精修的视角图');
+
+    const providers = listProviders();
+    const providerId = String(job.params.providerId ?? '');
+    const provider =
+      providers.find((p) => p.id === providerId) ??
+      providers.find((p) => p.enabled && p.models.some((m) => m.kind === 'image.edit'));
+    if (!provider) throw new Error('没有可用的图生图供应商，请先在设置里配置');
+
+    const modelId = job.params.modelId ? String(job.params.modelId) : undefined;
+    const assets: Array<{ label: string; url: string }> = [];
+    const failures: string[] = [];
+
+    for (let i = 0; i < sources.length; i += 1) {
+      if (ctx.isCanceled()) break;
+      const source = sources[i];
+      ctx.progress(Math.round((i / sources.length) * 100), `精修 ${i + 1}/${sources.length} · ${source.label}`);
+      try {
+        const result = await generateWithProvider({
+          provider,
+          modelId,
+          prompt: buildAiViewPrompt({
+            vehicleName: vehicle.name,
+            label: source.label,
+            masked: Boolean(source.maskUrl),
+          }),
+          sourceImageUrl: source.sourceUrl,
+          extra: source.maskUrl ? { maskImageUrl: source.maskUrl } : undefined,
+          name: `效果图-${source.label}-AI`,
+        });
+        const asset = result.assets[0];
+        if (asset) assets.push({ label: source.label, url: asset.url });
+      } catch (err) {
+        failures.push(`${source.label}：${(err as Error).message}`);
+      }
+    }
+
+    if (!assets.length) throw new Error(failures.join('；') || '所有视角都失败了');
+    return {
+      url: assets[0].url,
+      summary: `${assets.length} 个视角完成${failures.length ? `，${failures.length} 个失败` : ''}`,
+      data: { assets, failures },
+    };
+  },
 };
 
 function update(jobId: string, patch: Partial<JobRecord>) {
   jobs = jobs.map((job) => (job.id === jobId ? { ...job, ...patch } : job));
   persist();
+}
+
+/** 终态写入：任务已被取消就不再覆盖 */
+function finish(jobId: string, patch: Partial<JobRecord>) {
+  const current = jobs.find((job) => job.id === jobId);
+  if (!current || current.status === 'canceled') return;
+  update(jobId, patch);
 }
 
 /** 调度：有空位就取下一个 queued 任务执行 */
@@ -131,8 +198,15 @@ async function runJob(job: JobRecord) {
     const runner = runners[job.type];
     if (!runner) throw new Error(`未知任务类型：${job.type}`);
     update(job.id, { progress: 30, message: '生成中' });
-    const result = await runner(job);
-    update(job.id, {
+    const result = await runner(job, {
+      progress: (percent, message) => {
+        const current = jobs.find((row) => row.id === job.id);
+        if (!current || current.status !== 'running') return;
+        update(job.id, { progress: Math.min(99, Math.max(current.progress, percent)), message });
+      },
+      isCanceled: () => jobs.find((row) => row.id === job.id)?.status === 'canceled',
+    });
+    finish(job.id, {
       status: 'done',
       progress: 100,
       finishedAt: new Date().toISOString(),
@@ -140,7 +214,7 @@ async function runJob(job: JobRecord) {
       result,
     });
   } catch (err) {
-    update(job.id, {
+    finish(job.id, {
       status: 'error',
       finishedAt: new Date().toISOString(),
       message: '执行失败',

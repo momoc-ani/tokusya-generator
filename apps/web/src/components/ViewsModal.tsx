@@ -348,7 +348,7 @@ export function ViewsModal({
     }
   };
 
-  /** 结构图逐张送图生图，回存素材库 */
+  /** 结构图逐张上传后交给任务队列精修（长任务，可看进度/取消） */
   const runAi = async () => {
     if (!editor) {
       onError('还没有可用的图生图供应商，请先在设置里配置');
@@ -359,50 +359,69 @@ export function ViewsModal({
       return;
     }
     setAiBusy(true);
-    setAiMasked(lockOutline && Boolean(maskEditor));
-    const results: ViewImage[] = [];
+    setAiProgress('上传视角图…');
     try {
-      for (let i = 0; i < structural.length; i += 1) {
-        const shot = structural[i];
-        setAiProgress(`${i + 1}/${structural.length} · ${shot.label}`);
-        // 视角名里带 "3/4" 这类斜杠，文件名要先清理，否则会被当成路径截断
+      const sources: Array<{ label: string; sourceUrl: string; maskUrl?: string }> = [];
+      for (const shot of structural) {
         const safeLabel = shot.label.replace(/[\\/:*?"<>|\s]+/g, '-');
         const useMask = lockOutline && Boolean(maskEditor) && Boolean(shot.preset) && Boolean(studio);
-
-        let sourceUrl: string;
         let maskUrl: string | undefined;
-        if (useMask && studio && maskEditor) {
+        let sourceData = shot.url;
+        if (useMask && studio) {
           const masked = await buildMaskedSource(studio, shot);
-          setAiProgress(`${i + 1}/${structural.length} · ${shot.label} · 遮罩 ${(masked.coverage * 100).toFixed(0)}%`);
-          sourceUrl = (await api.uploadMedia(await dataUrlToFile(masked.sourceUrl, `view-${safeLabel}.png`))).url;
           maskUrl = (await api.uploadMedia(await dataUrlToFile(masked.maskUrl, `mask-${safeLabel}.png`))).url;
-        } else {
-          sourceUrl = (await api.uploadMedia(await dataUrlToFile(shot.url, `view-${safeLabel}.png`))).url;
+          sourceData = masked.sourceUrl;
         }
-
-        const target = useMask && maskEditor ? maskEditor : editor;
-        const { asset } = await api.generateMedia({
-          providerId: target.id,
-          modelId: target.modelId,
-          sourceImageUrl: sourceUrl,
-          maskImageUrl: maskUrl,
-          prompt:
-            `<Picture 1> 是一辆${vehicle.name}的${shot.label}渲染图，车身设计见门上的图案。` +
-            `把 <Picture 1> 重绘成摄影棚实拍照片：保留车身轮廓、车窗形状、轮毂样式、以及贴花的图案与位置不变；` +
-            `漆面加入真实反射与高光，保留柔和接触阴影，背景保持深灰渐变。不要添加文字或水印，不要改变车身比例。`,
-          name: `效果图-${shot.label}-AI`,
-        });
-        results.push({ label: shot.label, url: asset.url });
+        const sourceUrl = (await api.uploadMedia(await dataUrlToFile(sourceData, `view-${safeLabel}.png`))).url;
+        sources.push({ label: shot.label, sourceUrl, maskUrl });
       }
-      setAi(results);
-      setView('ai');
-      await buildSheet('ai', results);
-      onSaved();
+
+      setAiMasked(lockOutline && Boolean(maskEditor));
+      const target = aiMasked || !maskEditor ? editor : maskEditor;
+      const { job } = await api.enqueueJob({
+        type: 'ai-views',
+        designId: design.id,
+        params: {
+          providerId: (lockOutline && maskEditor ? maskEditor : target).id,
+          modelId: (lockOutline && maskEditor ? maskEditor : target).modelId,
+          sources,
+        },
+      });
+      setAiProgress(`已排队（${job.id.slice(0, 10)}）`);
+
+      // 轮询到完成；队列里也可以取消
+      const poll = window.setInterval(async () => {
+        try {
+          const current = await api.getJob(job.id);
+          if (current.status === 'running') {
+            setAiProgress(`${current.progress}% · ${current.message ?? ''}`);
+            return;
+          }
+          window.clearInterval(poll);
+          setAiBusy(false);
+          setAiProgress('');
+          if (current.status === 'done') {
+            const data = current.result?.data as { assets?: Array<{ label: string; url: string }> } | undefined;
+            const assets = data?.assets ?? [];
+            setAi(assets);
+            setView('ai');
+            await buildSheet('ai', assets);
+            onSaved();
+          } else if (current.status === 'canceled') {
+            onError('精修任务已取消');
+          } else {
+            onError(current.error ?? '精修失败');
+          }
+        } catch {
+          window.clearInterval(poll);
+          setAiBusy(false);
+          setAiProgress('');
+        }
+      }, 1200);
     } catch (err) {
-      onError((err as Error).message);
-    } finally {
       setAiBusy(false);
       setAiProgress('');
+      onError((err as Error).message);
     }
   };
 

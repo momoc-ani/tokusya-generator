@@ -8,7 +8,7 @@
  *   - 失败可重试，成功留产物地址。
  */
 
-export type JobType = 'nest' | 'panels' | 'tiles';
+export type JobType = 'nest' | 'panels' | 'tiles' | 'ai-views';
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'canceled';
 
 export interface JobRecord {
@@ -73,4 +73,32 @@ export function queueSummary(jobs: JobRecord[]) {
     error: count('error'),
     canceled: count('canceled'),
   };
+}
+
+
+/** 一个待精修的视角图（先在浏览器里渲好、上传成素材，再交给队列慢慢跑） */
+export interface AiViewSource {
+  label: string;
+  sourceUrl: string;
+  /** 局部重绘遮罩（白=重画）；不传就是整幅重绘 */
+  maskUrl?: string;
+}
+
+/**
+ * AI 精修提示词：同一段模板，前端直接调供应商和队列里跑都用它，
+ * 避免两处措辞不一致导致效果飘。
+ */
+export function buildAiViewPrompt(input: {
+  vehicleName: string;
+  label: string;
+  masked?: boolean;
+}): string {
+  const { vehicleName, label, masked } = input;
+  const base =
+    `<Picture 1> 是一辆${vehicleName}的${label}渲染图。` +
+    `把 <Picture 1> 重绘成摄影棚实拍照片：保留车身轮廓、车窗形状、轮毂样式、以及贴花的图案与位置不变；` +
+    `漆面加入真实反射与高光，保留柔和接触阴影，背景保持深灰渐变。不要添加文字或水印，不要改变车身比例。`;
+  return masked
+    ? `${base}本次只在遮罩内重画漆面质感，遮罩外的像素请原样保留。`
+    : base;
 }
