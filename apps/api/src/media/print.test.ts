@@ -274,8 +274,12 @@ describe('照片实测尺寸优先于板件资料', () => {
 });
 
 describe('刀线专色 PDF', () => {
+  it('默认图案分辨率 150dpi（远高于旧版 72dpi）', () => {
+    expect(mod.PANEL_RASTER_DPI).toBe(150);
+  });
+
   it('每块板件一页，专色名 CutContour，服务端回读自检通过', async () => {
-    const manifest = await mod.exportCutPdf(baseDesign(), vehicle);
+    const manifest = await mod.exportCutPdf(baseDesign(), vehicle, { dpi: 40 });
     expect(manifest.url).toMatch(/\.pdf$/);
     expect(manifest.pages).toHaveLength(vehicle.panels!.length);
     expect(manifest.spot).toEqual({ name: 'CutContour', colorspace: 'Separation', tint: '100%' });
@@ -295,7 +299,7 @@ describe('刀线专色 PDF', () => {
   it('刀线矩形与板件 SVG 的刀线层完全重合（两张叠放能对齐）', async () => {
     const design = baseDesign();
     const panels = await mod.exportPanelSheets(design, vehicle);
-    const cut = await mod.exportCutPdf(design, vehicle);
+    const cut = await mod.exportCutPdf(design, vehicle, { dpi: 40 });
 
     const svg = fs.readFileSync(
       path.join(process.env.TOKUSYA_DATA_DIR!, 'prints', path.basename(panels.panels[0].url)),
@@ -324,7 +328,7 @@ describe('刀线专色 PDF', () => {
   });
 
   it('每页嵌了图案（DCTDecode 图像 XObject），且仍然只有一条专色刀线', async () => {
-    const manifest = await mod.exportCutPdf(baseDesign(), vehicle);
+    const manifest = await mod.exportCutPdf(baseDesign(), vehicle, { dpi: 40 });
     const pdf = fs.readFileSync(
       path.join(process.env.TOKUSYA_DATA_DIR!, 'prints', path.basename(manifest.url)),
       'latin1',
@@ -335,11 +339,11 @@ describe('刀线专色 PDF', () => {
     // 图案里不再画粉色虚线，刀线只以专色存在
     expect(pdf.match(/\/Separation \/CutContour/g)).toHaveLength(1);
     expect(manifest.pages[0].px[0]).toBeGreaterThan(1000);
-    expect(manifest.rasterDpi).toBe(72);
+    expect(manifest.rasterDpi).toBe(40);
   });
 
   it('没有板件资料时给出明确错误，而不是生成空 PDF', async () => {
     const bare = { ...vehicle, panels: [] } as VehicleSpec;
-    await expect(mod.exportCutPdf(baseDesign(), bare)).rejects.toThrow(/板件资料/);
+    await expect(mod.exportCutPdf(baseDesign(), bare, { dpi: 40 })).rejects.toThrow(/板件资料/);
   });
 });

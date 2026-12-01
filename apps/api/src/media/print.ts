@@ -15,14 +15,43 @@ import { DATA_DIR, MEDIA_DIR, newId } from '../store';
 import { panelSizeFor } from '../photo/draft';
 import sharp from 'sharp';
 import { nestOnRoll } from '@tokusya/shared';
-import { buildCutPdfBuffer, inspectCutPdf, SPOT_COLOR_NAME, type CutPage } from '@tokusya/shared';
+import {
+  buildCutPdfBuffer,
+  inspectCutPdf,
+  planTiles,
+  sliceSvg,
+  SPOT_COLOR_NAME,
+  type CutPage,
+} from '@tokusya/shared';
 
 /**
- * 合成 PDF 里图案的栅格分辨率。librsvg 在 96dpi 以上会把 A0 页撑到 6 000px、
- * 单页渲染 20 秒起跳，而 110dpi 直接超时；72dpi（A0 → 3 370×2 384）单页约 5 秒，
- * 核对贴花位置够用。正式出图仍走 SVG / 1:1 分块页，不靠这份合成文件。
+ * 合成 PDF 里图案的栅格分辨率。整页一次性渲染在 150dpi 会让 librsvg 直接失败，
+ * 所以按瓦片切片分别渲染再拼接（见 rasterizeSvgTiled）。
  */
-const PANEL_RASTER_DPI = 72;
+export const PANEL_RASTER_DPI = 150;
+/** 单片瓦片像素上限：librsvg 在这个量级稳定，并行 4 块约 10 秒/页 */
+const TILE_PX = 4000;
+/** 同时渲染的板件页数，控制内存峰值 */
+const PAGE_CONCURRENCY = 2;
+
+/** SVG → 指定 dpi 的 JPEG：切瓦片并行渲染后拼接 */
+async function rasterizeSvgTiled(
+  svg: string,
+  widthMm: number,
+  heightMm: number,
+  dpi: number,
+): Promise<{ jpeg: Uint8Array; pxW: number; pxH: number }> {
+  const { tiles, pxW, pxH } = planTiles(widthMm, heightMm, dpi, TILE_PX);
+  const bits = await Promise.all(tiles.map((tile) => sharp(Buffer.from(sliceSvg(svg, tile))).png().toBuffer()));
+
+  const stitched = await sharp({ create: { width: pxW, height: pxH, channels: 3, background: '#ffffff' } })
+    .composite(bits.map((input, index) => ({ input, left: tiles[index].left, top: tiles[index].top })))
+    .flatten({ background: '#ffffff' })
+    .jpeg({ quality: 88 })
+    .toBuffer({ resolveWithObject: true });
+
+  return { jpeg: new Uint8Array(stitched.data), pxW: stitched.info.width, pxH: stitched.info.height };
+}
 import {
   findSeamCrossings,
   panelSeamEdges,
@@ -1214,7 +1243,12 @@ export interface CutPdfManifest {
  * 刀线专色 PDF：刀线写成 Separation /CutContour，可与同编号板件 SVG 叠放。
  * 版面沿用 panelSheetLayout，保证刀线与板件出图位置一致。
  */
-export async function exportCutPdf(design: DesignDoc, vehicle: VehicleSpec): Promise<CutPdfManifest> {
+export async function exportCutPdf(
+  design: DesignDoc,
+  vehicle: VehicleSpec,
+  opts: { dpi?: number } = {},
+): Promise<CutPdfManifest> {
+  const dpi = opts.dpi ?? PANEL_RASTER_DPI;
   const panels = vehicle.panels ?? [];
   if (!panels.length) throw new Error('该车型还没有板件资料，先补板件再出刀线');
 
@@ -1222,7 +1256,8 @@ export async function exportCutPdf(design: DesignDoc, vehicle: VehicleSpec): Pro
   const pages: CutPage[] = [];
   const pageInfo: CutPdfManifest['pages'] = [];
 
-  for (const panel of panels) {
+  /** 一块板件 → 一页（图案 + 刀线），并发数受 PAGE_CONCURRENCY 限制 */
+  const buildPage = async (panel: PanelSpec) => {
     const layout = panelSheetLayout(design, vehicle, panel);
     const polylines = (design.cutPaths ?? [])
       .filter((cut) => cut.surface === panel.surface && cut.points.length > 1)
@@ -1232,24 +1267,32 @@ export async function exportCutPdf(design: DesignDoc, vehicle: VehicleSpec): Pro
     const { svg } = await renderPanelSvg(design, vehicle, panel, `TKP-${newId('').slice(0, 8).toUpperCase()}`, [], {
       omitCutline: true,
     });
-    const raster = await sharp(Buffer.from(svg), { density: PANEL_RASTER_DPI })
-      .flatten({ background: '#ffffff' })
-      .jpeg({ quality: 88 })
-      .toBuffer({ resolveWithObject: true });
+    const raster = await rasterizeSvgTiled(svg, layout.paper.w, layout.paper.h, dpi);
 
-    pages.push({
-      widthMm: layout.paper.w,
-      heightMm: layout.paper.h,
-      rects: [{ x: layout.cutRect.x, y: layout.cutRect.y, w: layout.cutRect.w, h: layout.cutRect.h }],
-      polylines,
-      image: { jpeg: new Uint8Array(raster.data), pxW: raster.info.width, pxH: raster.info.height },
-    });
-    pageInfo.push({
-      panelId: panel.id,
-      panelName: panel.name,
-      paperMm: [layout.paper.w, layout.paper.h],
-      px: [raster.info.width, raster.info.height],
-    });
+    return {
+      page: {
+        widthMm: layout.paper.w,
+        heightMm: layout.paper.h,
+        rects: [{ x: layout.cutRect.x, y: layout.cutRect.y, w: layout.cutRect.w, h: layout.cutRect.h }],
+        polylines,
+        image: { jpeg: raster.jpeg, pxW: raster.pxW, pxH: raster.pxH },
+      } satisfies CutPage,
+      info: {
+        panelId: panel.id,
+        panelName: panel.name,
+        paperMm: [layout.paper.w, layout.paper.h] as [number, number],
+        px: [raster.pxW, raster.pxH] as [number, number],
+      },
+    };
+  };
+
+  const built: Array<Awaited<ReturnType<typeof buildPage>>> = [];
+  for (let i = 0; i < panels.length; i += PAGE_CONCURRENCY) {
+    built.push(...(await Promise.all(panels.slice(i, i + PAGE_CONCURRENCY).map(buildPage))));
+  }
+  for (const item of built) {
+    pages.push(item.page);
+    pageInfo.push(item.info);
   }
 
   if (!(design.cutPaths ?? []).length) warnings.push('设计稿里没有手画刀线，PDF 只含板件外框刀线。');
@@ -1271,7 +1314,7 @@ export async function exportCutPdf(design: DesignDoc, vehicle: VehicleSpec): Pro
     vehicleName: vehicle.name,
     url: `/prints/${fileName}`,
     pages: pageInfo,
-    rasterDpi: PANEL_RASTER_DPI,
+    rasterDpi: dpi,
     spot: { name: verified.spotName ?? SPOT_COLOR_NAME, colorspace: 'Separation', tint: '100%' },
     verified,
     warnings,

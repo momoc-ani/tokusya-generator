@@ -306,11 +306,12 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
               <ul className="preflight-list">
                 <li className="preflight-pass">
                   <b>
-                    {cutPdf.verified.pages} 页 · {cutPdf.verified.mediaBoxMm[0]?.[0]}×{cutPdf.verified.mediaBoxMm[0]?.[1]}mm
+                    {cutPdf.verified.pages} 页 · {cutPdf.verified.mediaBoxMm[0]?.[0]}×{cutPdf.verified.mediaBoxMm[0]?.[1]}mm ·{' '}
+                    {cutPdf.pages[0]?.px[0]}×{cutPdf.pages[0]?.px[1]}px（{cutPdf.rasterDpi}dpi）
                   </b>
                   <span>
-                    服务端回读自检：专色名 {cutPdf.verified.spotName}（{cutPdf.rasterDpi}dpi 图案）；刀线在专色通道里，
-                    系统预览/看图软件通常不显示，用割字软件或印前 RIP 打开才看得到
+                    服务端回读自检：专色名 {cutPdf.verified.spotName}；图案按瓦片渲染后拼接，
+                    刀线在专色通道里，系统预览通常不显示，用割字软件或印前 RIP 打开才看得到
                   </span>
                 </li>
                 {cutPdf.warnings.map((w) => (
