@@ -28,6 +28,7 @@ import { PhotoDraftModal } from './components/PhotoDraftModal';
 import { ViewsModal } from './components/ViewsModal';
 import { JobsModal } from './components/JobsModal';
 import { ShareModal } from './components/ShareModal';
+import type { DesignCommentLinks } from './api';
 import type { CarStudio } from './studio/CarStudio';
 
 const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
@@ -63,13 +64,50 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
   const [showAnchors, setShowAnchors] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
+  const [shareComments, setShareComments] = useState<DesignCommentLinks | null>(null);
   const [engine, setEngine] = useState<'llm' | 'rules'>('rules');
   const saveTimer = useRef<number | null>(null);
+
+  /** 客户批注：跟着设计稿拉一次，用于车身编号牌与列表 */
+  const refreshShareComments = useCallback(async () => {
+    if (!design?.id) return;
+    try {
+      setShareComments(await api.designComments(design.id));
+    } catch {
+      setShareComments(null);
+    }
+  }, [design?.id]);
 
   const notify = useCallback((text: string, err = false) => {
     setToast({ text, err });
     window.setTimeout(() => setToast(null), 3200);
   }, []);
+
+  useEffect(() => {
+    void refreshShareComments();
+  }, [refreshShareComments]);
+
+  /** 车身粉色编号牌：取当前有效的那条分享链接，编号与分享页一致 */
+  useEffect(() => {
+    if (!studio) return;
+    const link = shareComments?.links.find((l) => l.active);
+    const pins = (link?.comments ?? [])
+      .filter((c) => c.anchor)
+      .map((c) => ({ surface: c.anchor!.surface, u: c.anchor!.u, v: c.anchor!.v, index: c.index }));
+    studio.applyCommentPins(pins);
+  }, [studio, shareComments, design?.id]);
+
+  const focusComment = useCallback(
+    (anchor: { surface: SurfaceId; u: number; v: number }) => {
+      if (!studio || !studio.focusAnchor(anchor.surface, anchor.u, anchor.v)) {
+        notify('这一面还没标定，暂时无法定位', true);
+        return;
+      }
+      setModal(null);
+      notify(`已定位：${SURFACE_LABELS[anchor.surface]} · u ${anchor.u} / v ${anchor.v}`);
+    },
+    [studio, notify],
+  );
 
   const refreshMedia = useCallback(async () => setMedia(await api.media()), []);
   const refreshProviders = useCallback(async () => setProviders(await api.providers()), []);
@@ -491,8 +529,13 @@ export default function App() {
         <ShareModal
           designId={design.id}
           designName={design.name}
-          onClose={() => setModal(null)}
+          onClose={() => {
+            setModal(null);
+            void refreshShareComments();
+          }}
           onError={(message) => notify(message, true)}
+          onFocus={focusComment}
+          comments={shareComments}
         />
       )}
 

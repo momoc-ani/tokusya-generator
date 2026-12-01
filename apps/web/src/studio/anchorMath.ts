@@ -53,3 +53,21 @@ export function anchorFromHit(
   const clamp = (n: number) => Math.max(-OUTPUT_LIMIT, Math.min(OUTPUT_LIMIT, Number(n.toFixed(3))));
   return { surface: best.surface, u: clamp(best.u), v: clamp(best.v) };
 }
+
+/**
+ * 批注定位机位：从面法线方向看过去，距离按面尺寸收一点，保证点的位置在画面中偏大。
+ * yaw/pitch 与 CarStudio.frameCamera 的约定一致（度）。
+ */
+export function focusCameraFor(
+  normal: [number, number, number],
+  width: number,
+  height: number,
+): { yaw: number; pitch: number; distance: number } {
+  const len = Math.hypot(normal[0], normal[1], normal[2]) || 1;
+  const n: [number, number, number] = [normal[0] / len, normal[1] / len, normal[2] / len];
+  // 顶面/底面法线接近竖直，pitch 夹到 78° 避免相机贴到天顶导致视角翻转
+  const pitch = Math.max(-78, Math.min(78, Number((Math.asin(n[1]) * 180 / Math.PI).toFixed(1))));
+  const yaw = Number((Math.atan2(n[0], n[2]) * 180 / Math.PI).toFixed(1));
+  const distance = Math.max(1.2, Math.min(8, Number((Math.max(width, height) * 0.75).toFixed(2))));
+  return { yaw, pitch, distance };
+}

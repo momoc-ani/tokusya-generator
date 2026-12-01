@@ -9,7 +9,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { USDZLoader } from 'three/addons/loaders/USDZLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { anchorFromHit } from './anchorMath';
+import { anchorFromHit, focusCameraFor } from './anchorMath';
 import {
   constrainToProbePlane,
   intersectRayPlane,
@@ -929,6 +929,21 @@ export class CarStudio {
     const picked = anchorFromHit([hit.point.x, hit.point.y, hit.point.z], [faceNormal.x, faceNormal.y, faceNormal.z], frames);
     if (!picked) return null;
     return { surface: picked.surface as SurfaceId, u: picked.u, v: picked.v };
+  }
+
+  /** 把机位转到某条批注所在位置：目标点设为锚点，相机从该面法线方向看过去 */
+  focusAnchor(surface: SurfaceId, u: number, v: number): boolean {
+    const frame = this.frames.get(surface);
+    if (!frame) return false;
+    const point = frame.origin
+      .clone()
+      .addScaledVector(frame.right, u * frame.width)
+      .addScaledVector(frame.up, v * frame.height);
+    const cam = focusCameraFor([frame.normal.x, frame.normal.y, frame.normal.z], frame.width, frame.height);
+    this.controls.target.copy(point);
+    this.frameCamera(cam);
+    this.controls.update();
+    return true;
   }
 
   /** 批注编号标记：粉色圆牌，与青色十字锚点区分开 */

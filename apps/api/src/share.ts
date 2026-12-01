@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { clampAnchorCoord } from '@tokusya/shared';
+import { clampAnchorCoord, type SurfaceId } from '@tokusya/shared';
 import { DATA_DIR } from './store';
 
 /**
@@ -25,7 +25,7 @@ export type ShareComment = {
   author: string;
   body: string;
   createdAt: string;
-  anchor?: { surface: string; u: number; v: number };
+  anchor?: { surface: SurfaceId; u: number; v: number };
 };
 
 /* ---------------------------------- 纯函数 --------------------------------- */

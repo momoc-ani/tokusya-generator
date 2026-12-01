@@ -36,6 +36,20 @@ export type ShareComment = {
   anchor?: { surface: SurfaceId; u: number; v: number };
 };
 
+export type DesignComment = ShareComment & { index: number };
+
+export type DesignCommentLinks = {
+  total: number;
+  links: Array<{
+    token: string;
+    title: string;
+    active: boolean;
+    daysLeft: number;
+    allowComments: boolean;
+    comments: DesignComment[];
+  }>;
+};
+
 export type ShareView = {
   share: { token: string; title: string; allowComments: boolean; daysLeft: number };
   design: DesignDoc;
@@ -201,6 +215,9 @@ export const api = {
     request<ShareLink>(`/api/designs/${id}/share`, { method: 'POST', body: JSON.stringify(body) }),
 
   listShares: (id: string) => request<ShareLink[]>(`/api/designs/${id}/shares`),
+
+  /** 工作台侧：各分享链接下的批注（编号与分享页一致） */
+  designComments: (id: string) => request<DesignCommentLinks>(`/api/designs/${id}/comments`),
 
   revokeShare: (token: string) => request<{ ok: boolean }>(`/api/shares/${token}`, { method: 'DELETE' }),
 

@@ -15,6 +15,7 @@ import {
   mirrorDecalsToOtherSide,
   hasMirroredCopy,
   isValidAnchor,
+  sortAnchored,
   type ChatEvent,
   type ChatMetrics,
   type DesignDoc,
@@ -242,6 +243,21 @@ app.post('/api/designs/:id/share', async (req, reply) => {
 app.get('/api/designs/:id/shares', async (req) => {
   const { id } = req.params as { id: string };
   return shareStore.listByDesign(id).map((s) => ({ ...s, path: sharePath(s.token) }));
+});
+
+/** 工作台侧：按设计稿汇总批注，编号与分享页 `sortAnchored` 顺序一致 */
+app.get('/api/designs/:id/comments', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  if (!getDesign(id)) return reply.code(404).send({ error: '设计稿不存在' });
+  const links = shareStore.listByDesign(id).map((link) => ({
+    token: link.token,
+    title: link.title,
+    active: link.active,
+    daysLeft: link.daysLeft,
+    allowComments: link.allowComments,
+    comments: sortAnchored(shareStore.listComments(link.token)).map((c, i) => ({ ...c, index: i + 1 })),
+  }));
+  return { total: links.reduce((n, l) => n + l.comments.length, 0), links };
 });
 
 app.delete('/api/shares/:token', async (req, reply) => {

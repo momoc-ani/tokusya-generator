@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
-import { api, type ShareLink } from '../api';
+import { SURFACE_LABELS, describeAnchor, type CommentAnchor } from '@tokusya/shared';
+import { api, type DesignCommentLinks, type ShareLink } from '../api';
 
 interface Props {
   designId: string;
   designName: string;
   onClose: () => void;
   onError: (message: string) => void;
+  /** 点批注 → 工作台把机位转到该位置 */
+  onFocus: (anchor: CommentAnchor) => void;
+  comments: DesignCommentLinks | null;
 }
 
 const EXPIRY_OPTIONS: Array<{ label: string; days: number | null }> = [
@@ -15,7 +19,7 @@ const EXPIRY_OPTIONS: Array<{ label: string; days: number | null }> = [
 ];
 
 /** 分享链接管理：生成 / 复制 / 撤销。链接指向只读页 /s/<token> */
-export function ShareModal({ designId, designName, onClose, onError }: Props) {
+export function ShareModal({ designId, designName, onClose, onError, onFocus, comments }: Props) {
   const [links, setLinks] = useState<ShareLink[]>([]);
   const [days, setDays] = useState<number | null>(null);
   const [allowComments, setAllowComments] = useState(true);
@@ -127,6 +131,48 @@ export function ShareModal({ designId, designName, onClose, onError }: Props) {
               )}
             </div>
           ))}
+        </div>
+
+        <div className="modal-head" style={{ borderTop: '1px solid var(--line-soft)' }}>
+          <h2>客户批注</h2>
+          <span className="pill">{comments?.total ?? 0} 条</span>
+        </div>
+
+        <div className="modal-body">
+          {!comments || comments.total === 0 ? (
+            <p className="share-hint" style={{ marginTop: 0 }}>
+              还没有批注。客户在分享页点车身留下批注后，会按位置列在这里，编号与车身上的粉色标记一致。
+            </p>
+          ) : (
+            comments.links.map((link) => (
+              <div key={link.token} style={{ marginBottom: 12 }}>
+                <p className="share-hint" style={{ margin: '0 0 6px' }}>
+                  {link.title} · {link.active ? (link.daysLeft === -1 ? '长期' : `剩 ${link.daysLeft} 天`) : '已失效'}
+                </p>
+                <ul className="share-comments">
+                  {link.comments.map((c) => (
+                    <li key={c.id}>
+                      <b>
+                        {c.index}. {c.author}
+                      </b>
+                      <span className="share-time">{new Date(c.createdAt).toLocaleString('zh-CN')}</span>
+                      {c.anchor && (
+                        <span className="share-anchor">
+                          {describeAnchor(c.anchor, SURFACE_LABELS[c.anchor.surface])}
+                        </span>
+                      )}
+                      <p>{c.body}</p>
+                      {c.anchor && (
+                        <button className="ghost-btn" onClick={() => onFocus(c.anchor!)}>
+                          在车模上定位
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

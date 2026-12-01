@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { anchorFromHit, type AnchorFrame } from './anchorMath';
+import { anchorFromHit, focusCameraFor, type AnchorFrame } from './anchorMath';
 
 /** 车身两侧与车头：origin 为面中心，right/up 张成面内平面，width/height 为该面真实尺寸 */
 const FRAMES: AnchorFrame[] = [
@@ -71,5 +71,29 @@ describe('点击位置 → 面内锚点', () => {
   it('输出夹紧到 ±0.55：贴边点的 u 不会超出打印画幅', () => {
     const hit = anchorFromHit([-1, 0.9, -2.7], [-1, 0, 0], FRAMES);
     expect(hit!.u).toBe(0.55);
+  });
+});
+
+describe('批注定位机位', () => {
+  it('左侧面：从 -X 看过去，yaw=-90°、pitch=0，距离按面长收 75%', () => {
+    expect(focusCameraFor([-1, 0, 0], 4.4, 1.4)).toEqual({ yaw: -90, pitch: 0, distance: 3.3 });
+  });
+
+  it('右侧面与左侧面对称：yaw=+90°', () => {
+    expect(focusCameraFor([1, 0, 0], 4.4, 1.4).yaw).toBe(90);
+  });
+
+  it('车头（-Z）正对面看：yaw=180°', () => {
+    expect(focusCameraFor([0, 0, -1], 1.9, 1.0).yaw).toBe(180);
+  });
+
+  it('车顶法线接近竖直时 pitch 夹到 78°，不会翻到天顶', () => {
+    const cam = focusCameraFor([0, 1, 0], 1.6, 2.4);
+    expect(cam.pitch).toBe(78);
+    expect(cam.distance).toBe(1.8);
+  });
+
+  it('距离有下限，避免贴脸；法线未归一也能算', () => {
+    expect(focusCameraFor([-2, 0, 0], 0.4, 0.4).distance).toBe(1.2);
   });
 });
