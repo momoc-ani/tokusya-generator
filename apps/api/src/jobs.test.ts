@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  pageProgress,
   canCancel,
   isTerminal,
   pickNextJob,
@@ -72,5 +73,27 @@ describe('任务队列状态机', () => {
       job('f', 'canceled', ''),
     ];
     expect(queueSummary(jobs)).toEqual({ queued: 2, running: 1, done: 1, error: 1, canceled: 1 });
+  });
+});
+
+describe('按页推进的进度', () => {
+  it('0/4 → 5%，2/4 → 50%，4/4 → 95%', () => {
+    expect(pageProgress(0, 4)).toBe(5);
+    expect(pageProgress(2, 4)).toBe(50);
+    expect(pageProgress(4, 4)).toBe(95);
+  });
+
+  it('不做 100%：收尾留给 PDF 组装与自检', () => {
+    expect(pageProgress(9, 9, 5, 95)).toBe(95);
+  });
+
+  it('越界与零页不会算出负数或 NaN', () => {
+    expect(pageProgress(5, 4)).toBe(95);
+    expect(pageProgress(-2, 4)).toBe(5);
+    expect(pageProgress(1, 0)).toBe(5);
+  });
+
+  it('可自定义区间（给别的阶段留出百分比）', () => {
+    expect(pageProgress(1, 2, 20, 60)).toBe(40);
   });
 });

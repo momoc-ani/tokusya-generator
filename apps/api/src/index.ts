@@ -954,13 +954,13 @@ app.delete('/api/designs/:id/color-samples/:sampleId', async (req, reply) => {
 /** 提交任务：返回 job，界面轮询进度 */
 app.post('/api/jobs', async (req, reply) => {
   const body = (req.body ?? {}) as {
-    type?: 'nest' | 'panels' | 'tiles' | 'ai-views';
+    type?: 'nest' | 'panels' | 'tiles' | 'ai-views' | 'cutpdf';
     designId?: string;
     params?: Record<string, unknown>;
   };
   if (!body.type) return reply.code(400).send({ error: '缺少任务类型' });
   if (!body.designId) return reply.code(400).send({ error: '缺少设计稿 id' });
-  if (!['nest', 'panels', 'tiles', 'ai-views'].includes(body.type)) {
+  if (!['nest', 'panels', 'tiles', 'ai-views', 'cutpdf'].includes(body.type)) {
     return reply.code(400).send({ error: '未知任务类型' });
   }
   const design = getDesign(body.designId);

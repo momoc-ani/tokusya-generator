@@ -246,7 +246,7 @@ export const api = {
     request<{ jobs: JobRecord[]; summary: Record<string, number> }>('/api/jobs'),
 
   enqueueJob: (body: {
-    type: 'nest' | 'panels' | 'tiles' | 'ai-views';
+    type: 'nest' | 'panels' | 'tiles' | 'ai-views' | 'cutpdf';
     designId: string;
     params?: Record<string, unknown>;
   }) =>

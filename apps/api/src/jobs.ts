@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  pageProgress,
   pickNextJob,
   queueSummary,
   withQueuePositions,
@@ -9,7 +10,7 @@ import {
   type JobType,
 } from '@tokusya/shared';
 import { DATA_DIR, newId } from './store';
-import { exportNestSheet, exportPanelSheets, exportTiledSheets } from './media/print';
+import { exportCutPdf, exportNestSheet, exportPanelSheets, exportTiledSheets } from './media/print';
 import { generateWithProvider } from './media/adapters';
 import { listProviders } from './store';
 import { buildAiViewPrompt, type AiViewSource } from '@tokusya/shared';
@@ -98,6 +99,30 @@ const runners: Record<JobType, Runner> = {
     return {
       url: manifest.panels[0]?.url,
       summary: `${manifest.panels.length} 块板件 · 校验码 ${manifest.code}`,
+      data: manifest,
+    };
+  },
+  /** 合成 PDF：图案 + 专色刀线，单页 150dpi 约 10 秒，进度按板件页推进 */
+  cutpdf: async (job, ctx) => {
+    const design = getDesign(job.designId);
+    if (!design) throw new Error('设计稿不存在');
+    const vehicle = resolveVehicle(design.vehicleId);
+    const panels = vehicle.panels ?? [];
+    if (!panels.length) throw new Error('该车型还没有板件资料，先补板件再出刀线');
+
+    ctx.progress(5, `准备渲染 ${panels.length} 块板件（150dpi）`);
+    const manifest = await exportCutPdf(design, vehicle, {
+      dpi: job.params.dpi ? Number(job.params.dpi) : undefined,
+      onPage: (done, total) => {
+        // 5% 起步，留 5% 给 PDF 组装与自检
+        ctx.progress(pageProgress(done, total, 5, 95), `已渲染 ${done}/${total} 块板件`);
+      },
+    });
+    if (ctx.isCanceled()) throw new Error('已取消');
+    ctx.progress(98, '写入 PDF 并回读自检');
+    return {
+      url: manifest.url,
+      summary: `${manifest.pages.length} 页 · ${manifest.rasterDpi}dpi · 专色 ${manifest.spot.name}`,
       data: manifest,
     };
   },
@@ -197,7 +222,8 @@ async function runJob(job: JobRecord) {
   try {
     const runner = runners[job.type];
     if (!runner) throw new Error(`未知任务类型：${job.type}`);
-    update(job.id, { progress: 30, message: '生成中' });
+    // 不再在这里硬顶到 30%：进度由 runner 自己按实际进度上报，
+    // 否则起点被抬高，界面上「已渲染 0/4」也会显示成 30%。
     const result = await runner(job, {
       progress: (percent, message) => {
         const current = jobs.find((row) => row.id === job.id);

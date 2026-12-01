@@ -1246,7 +1246,7 @@ export interface CutPdfManifest {
 export async function exportCutPdf(
   design: DesignDoc,
   vehicle: VehicleSpec,
-  opts: { dpi?: number } = {},
+  opts: { dpi?: number; onPage?: (done: number, total: number) => void } = {},
 ): Promise<CutPdfManifest> {
   const dpi = opts.dpi ?? PANEL_RASTER_DPI;
   const panels = vehicle.panels ?? [];
@@ -1288,12 +1288,15 @@ export async function exportCutPdf(
 
   const built: Array<Awaited<ReturnType<typeof buildPage>>> = [];
   for (let i = 0; i < panels.length; i += PAGE_CONCURRENCY) {
-    built.push(...(await Promise.all(panels.slice(i, i + PAGE_CONCURRENCY).map(buildPage))));
+    const batch = await Promise.all(panels.slice(i, i + PAGE_CONCURRENCY).map(buildPage));
+    built.push(...batch);
+    opts.onPage?.(built.length, panels.length);
   }
   for (const item of built) {
     pages.push(item.page);
     pageInfo.push(item.info);
   }
+  opts.onPage?.(pages.length, panels.length);
 
   if (!(design.cutPaths ?? []).length) warnings.push('设计稿里没有手画刀线，PDF 只含板件外框刀线。');
 

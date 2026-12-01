@@ -27,6 +27,8 @@ const TYPE_LABEL: Record<string, string> = {
   nest: '卷材排版',
   panels: '板件出图',
   tiles: '1:1 分块',
+  'ai-views': 'AI 精修',
+  cutpdf: '合成刀线 PDF',
 };
 
 /** 任务队列：轮询列表，能看到排队位次、进度、产物与重试 */

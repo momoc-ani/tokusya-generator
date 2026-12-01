@@ -46,6 +46,7 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
   const [cutPdf, setCutPdf] = useState<Awaited<ReturnType<typeof api.cutPdf>> | null>(null);
   const [cutBusy, setCutBusy] = useState(false);
+  const [cutJob, setCutJob] = useState<{ progress: number; message: string } | null>(null);
   const [preflightBusy, setPreflightBusy] = useState(false);
 
   /** 打开打印弹窗就先跑一遍，避免「点了导出才想起来没检查」 */
@@ -232,19 +233,45 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
           <button
             className="ghost-btn"
             disabled={cutBusy}
-            title="刀线写成 Separation /CutContour 专色通道，供割字机识别"
+            title="图案 + Separation /CutContour 刀线合成单页 PDF；进队列后台跑，不阻塞弹窗"
             onClick={async () => {
               setCutBusy(true);
+              setCutJob({ progress: 0, message: '排队中' });
               try {
-                setCutPdf(await api.cutPdf(design.id));
+                // 走任务队列：单页 150dpi 渲染约 10 秒，提交即返回，靠轮询拿进度
+                const { job } = await api.enqueueJob({ type: 'cutpdf', designId: design.id, params: {} });
+                setCutPdf(null);
+                const poll = window.setInterval(async () => {
+                  try {
+                    const current = await api.getJob(job.id);
+                    setCutJob({ progress: current.progress, message: current.message ?? '' });
+                    if (current.status === 'done' && current.result?.data) {
+                      window.clearInterval(poll);
+                      setCutPdf(current.result.data as Awaited<ReturnType<typeof api.cutPdf>>);
+                      setCutBusy(false);
+                      setCutJob(null);
+                    } else if (current.status === 'error' || current.status === 'canceled') {
+                      window.clearInterval(poll);
+                      setCutBusy(false);
+                      setCutJob(null);
+                      onError(current.error ?? '任务已取消');
+                    }
+                  } catch {
+                    window.clearInterval(poll);
+                    setCutBusy(false);
+                    setCutJob(null);
+                  }
+                }, 900);
               } catch (err) {
-                onError((err as Error).message);
-              } finally {
                 setCutBusy(false);
+                setCutJob(null);
+                onError((err as Error).message);
               }
             }}
           >
-            {cutBusy ? '生成中…' : '刀线专色 PDF'}
+            {cutBusy
+              ? `合成中 ${cutJob?.progress ?? 0}%${cutJob?.message ? ` · ${cutJob.message}` : ''}`
+              : '刀线专色 PDF'}
           </button>
           <button className="ghost-btn" onClick={() => void bakeAll()} disabled={!!baking}>
             {baking ? `烘焙 ${baking}…` : '烘焙整版图'}

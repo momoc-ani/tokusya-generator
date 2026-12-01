@@ -8,7 +8,7 @@
  *   - 失败可重试，成功留产物地址。
  */
 
-export type JobType = 'nest' | 'panels' | 'tiles' | 'ai-views';
+export type JobType = 'nest' | 'panels' | 'tiles' | 'ai-views' | 'cutpdf';
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'canceled';
 
 export interface JobRecord {
@@ -29,6 +29,16 @@ export interface JobRecord {
   finishedAt?: string;
   /** 排队位次（1 开始；非 queued 时为 undefined） */
   queuePosition?: number;
+}
+
+/**
+ * 按页推进的进度换算：把 done/total 映射到 [from, to] 区间，
+ * 用于「逐块板件渲染」这类页数可数的长任务。
+ */
+export function pageProgress(done: number, total: number, from = 5, to = 95): number {
+  if (total <= 0) return from;
+  const ratio = Math.min(1, Math.max(0, done / total));
+  return Math.round(from + (to - from) * ratio);
 }
 
 /** 还能不能取消：只有排队中/执行中的任务可以取消 */
