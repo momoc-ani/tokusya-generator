@@ -10,6 +10,7 @@ import {
   surfaceWeights,
 } from './preflight';
 import type { Decal, PanelSpec, PrintSettings } from './types';
+import { VEHICLES, listVehiclePanels } from './vehicles';
 
 const print = (patch: Partial<PrintSettings> = {}): PrintSettings => ({
   paper: 'A3',
@@ -282,5 +283,45 @@ describe('白底留白估算', () => {
     const item = pick(busy, 'white-space');
     expect(item.level).toBe('warn');
     expect(item.title).toMatch(/不足 60%|只剩/);
+  });
+});
+
+describe('G6 官方模型的板件数据（B 柱可判定）', () => {
+  const g6 = VEHICLES.find((v) => v.id === 'g6-official')!;
+  const panels = listVehiclePanels(g6);
+
+  it('左右两侧都有前门与后门，共 4 块', () => {
+    expect(panels.map((p) => p.name)).toEqual(['左前门', '左后门', '右前门', '右后门']);
+  });
+
+  it('左侧 B 柱 [0.56,0.59]、右侧 [0.41,0.44]（左右镜像对称）', () => {
+    expect(bPillarZones(panels, 'left')).toEqual([[0.56, 0.59]]);
+    expect(bPillarZones(panels, 'right')).toEqual([[0.41, 0.44]]);
+  });
+
+  it('后门宽度与左侧一致：900mm 口径', () => {
+    const right = panels.find((p) => p.id === 'rear-door-r')!;
+    expect(right.sizeMm).toEqual({ widthMm: 900, heightMm: 600 });
+    expect(right.uRange[1] - right.uRange[0]).toBeCloseTo(0.3, 2);
+  });
+
+  it('右侧角色压到 0.42 位置 → fail（右侧检查真的生效）', () => {
+    const report = runPreflight(
+      base({
+        panels,
+        decals: [decal({ name: '遐蝶 · 角色立绘', surface: 'right', u: -0.08, width: 0.3 })],
+      }),
+    );
+    expect(pick(report, 'composition-pillar').level).toBe('fail');
+  });
+
+  it('演示稿里的右侧立绘（u 0.087–0.353）落在右前门内 → pass', () => {
+    const report = runPreflight(
+      base({
+        panels,
+        decals: [decal({ name: '遐蝶 · 官方立绘（仅本地演示）（镜像）', surface: 'right', u: -0.28, width: 0.216 })],
+      }),
+    );
+    expect(pick(report, 'composition-pillar').level).toBe('pass');
   });
 });

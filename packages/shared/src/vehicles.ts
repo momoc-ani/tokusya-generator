@@ -103,6 +103,19 @@ export const VEHICLES: VehicleSpec[] = [
           { label: '下前角', u: 0.41, v: 0.86 },
         ],
       },
+      {
+        id: 'rear-door-r',
+        name: '右后门',
+        surface: 'right',
+        // 与左侧后门 [0.26,0.56] 镜像对称（右侧身 u+ 指向车尾）
+        uRange: [0.44, 0.74],
+        vRange: [0.14, 0.86],
+        sizeMm: { widthMm: 900, heightMm: 600 },
+        referencePoints: [
+          { label: '上后角', u: 0.44, v: 0.14 },
+          { label: '下前角', u: 0.74, v: 0.86 },
+        ],
+      },
     ],
 
     views: {
