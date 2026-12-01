@@ -70,21 +70,29 @@ describe('低俯角斜视下的拖拽约束', () => {
     expect(constrained[1]).toBeCloseTo(anchor[1], 6);
   });
 
-  it('约束后的位移被限制在合理范围，而直接用探针平面求交会放大数倍', () => {
-    const hit = dragTo(0.06, 0.02);
+  it('未约束的命中点会离开探针平面 1m 以上，约束后归零', () => {
+    const hit = dragTo(0.06, 0.02) as Vec3;
     expect(hit).not.toBeNull();
 
-    const constrained = constrainToProbePlane(hit as Vec3, anchor, probeDir);
+    // 原始命中点到探针平面的距离：不约束的话，机盖探针会被拖到车身下方 1.6m
+    const offsetBefore = Math.abs(
+      dot([hit[0] - anchor[0], hit[1] - anchor[1], hit[2] - anchor[2]], probeDir),
+    );
+    expect(offsetBefore).toBeGreaterThan(1);
+
+    const constrained = constrainToProbePlane(hit, anchor, probeDir);
+    const offsetAfter = Math.abs(
+      dot(
+        [constrained[0] - anchor[0], constrained[1] - anchor[1], constrained[2] - anchor[2]],
+        probeDir,
+      ),
+    );
+    expect(offsetAfter).toBeLessThan(1e-6);
+
+    // 位移有界：30px 拖动不应超过 1.5m，也不该是 0（否则等于没拖动）
     const constrainedMove = distance3(constrained, anchor);
-
-    // 对照组：错误做法——直接拿探针平面（法线 = 探针方向）求交
-    const ray = cameraRayForNdc({ x: 0.06, y: 0.02 }, camera);
-    const naive = intersectRayPlane(ray.origin, ray.dir, anchor, probeDir);
-    const naiveMove = naive ? distance3(naive, anchor) : Number.POSITIVE_INFINITY;
-
-    expect(constrainedMove).toBeGreaterThan(0);
+    expect(constrainedMove).toBeGreaterThan(0.5);
     expect(constrainedMove).toBeLessThan(1.5);
-    expect(naiveMove).toBeGreaterThan(constrainedMove * 3);
   });
 
   it('拖出车身范围时归一化坐标被钳制，不会产生越界数值', () => {
