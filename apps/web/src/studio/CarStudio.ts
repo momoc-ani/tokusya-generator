@@ -1150,6 +1150,32 @@ export class CarStudio {
     return this.renderer.domElement.toDataURL('image/png');
   }
 
+  /**
+   * 按指定机位渲染一帧并取图。
+   * 只借用相机，不动设计稿里存的相机参数：出图后立刻还原视角，
+   * 避免"出一张效果图把工作台镜头带跑"。
+   */
+  captureView(preset: { yaw: number; pitch: number; distance: number }) {
+    const savedPos = this.camera.position.clone();
+    const savedQuat = this.camera.quaternion.clone();
+    // 锚点 / 探针是作图辅助，效果图里不该出现
+    const anchorsWereVisible = this.anchorRoot.visible;
+    const probesWereVisible = this.probeRoot.visible;
+    this.anchorRoot.visible = false;
+    this.probeRoot.visible = false;
+    this.frameCamera(preset);
+    this.camera.updateMatrixWorld(true);
+    this.renderer.render(this.scene, this.camera);
+    const data = this.renderer.domElement.toDataURL('image/png');
+    this.camera.position.copy(savedPos);
+    this.camera.quaternion.copy(savedQuat);
+    this.anchorRoot.visible = anchorsWereVisible;
+    this.probeRoot.visible = probesWereVisible;
+    this.camera.updateMatrixWorld(true);
+    this.renderer.render(this.scene, this.camera);
+    return data;
+  }
+
   captureOrtho() {
     this.renderOrtho();
     return this.orthoRenderer?.domElement.toDataURL('image/png') ?? '';

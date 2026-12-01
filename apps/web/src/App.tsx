@@ -25,6 +25,7 @@ import { findVehicle, useVehicles } from './vehicles';
 import { PatchyModal } from './components/PatchyModal';
 import { RetargetModal } from './components/RetargetModal';
 import { PhotoDraftModal } from './components/PhotoDraftModal';
+import { ViewsModal } from './components/ViewsModal';
 import type { CarStudio } from './studio/CarStudio';
 
 const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
@@ -52,6 +53,7 @@ export default function App() {
     | 'vehicles'
     | 'retarget'
     | 'photo'
+    | 'views'
     | null
   >(null);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
@@ -287,6 +289,9 @@ export default function App() {
         <button className="ghost-btn" onClick={() => setModal('photo')} title="用实车照片标定板件建稿">
           照片建稿
         </button>
+        <button className="ghost-btn" onClick={() => setModal('views')} title="按多个机位出图并与参考图合成版面">
+          效果图
+        </button>
         <button className="ghost-btn" onClick={() => setModal('media')}>
           素材中心
         </button>
@@ -423,6 +428,20 @@ export default function App() {
           design={design}
           studio={studio}
           onClose={() => setModal(null)}
+          onError={(message) => notify(message, true)}
+        />
+      )}
+
+      {modal === 'views' && (
+        <ViewsModal
+          design={design}
+          vehicle={vehicle}
+          versionSeq={Math.max(1, versions.length)}
+          studio={studio}
+          onClose={() => setModal(null)}
+          onSaved={async () => {
+            await refreshMedia();
+          }}
           onError={(message) => notify(message, true)}
         />
       )}
