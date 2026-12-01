@@ -167,6 +167,21 @@ export const decalSchema = z.object({
 });
 export type Decal = z.infer<typeof decalSchema>;
 
+/** 门店色样：材料 + 色号 + 打样记录，供门店与客户确认 */
+export const colorSampleSchema = z.object({
+  id: z.string(),
+  /** 膜材品牌/型号，如 3M 2080 / 艾利 SW900 */
+  material: z.string().default(''),
+  /** 色号或打样编号 */
+  code: z.string().default(''),
+  /** 备注：色差、覆膜、打样日期等 */
+  note: z.string().default(''),
+  /** 打样照片（素材库地址） */
+  photoUrl: z.string().optional(),
+  createdAt: z.string(),
+});
+export type ColorSample = z.infer<typeof colorSampleSchema>;
+
 export const cameraSchema = z.object({
   yaw: z.number().default(32),
   pitch: z.number().default(12),
@@ -334,6 +349,8 @@ export const designInputSchema = z.object({
   referenceImageUrl: z.string().optional(),
   /** 板件试贴回填记录 */
   panelChecks: z.array(panelCheckSchema).default([]),
+  /** 门店色样记录 */
+  colorSamples: z.array(colorSampleSchema).default([]),
   /** 实车照片建稿的标定信息（留档，便于换图案后重新落位） */
   photo: photoCalibrationSchema.optional(),
   /** 当前尺寸的依据 */

@@ -165,6 +165,27 @@ export const api = {
         decals: Array<{ id: string; name: string }>;
       }>;
     }>(`/api/designs/${id}/print/panels`, { method: 'POST' }),
+  printNest: (id: string, body: { rollWidthMm?: number; gapMm?: number }) =>
+    request<{
+      code: string;
+      rollWidthMm: number;
+      rollLengthMm: number;
+      utilization: number;
+      gapMm: number;
+      pieces: Array<{ panelId: string; name: string; x: number; y: number; width: number; height: number }>;
+      url: string;
+      warnings: string[];
+    }>(`/api/designs/${id}/print/nest`, { method: 'POST', body: JSON.stringify(body) }),
+
+  addColorSample: (id: string, body: { material?: string; code?: string; note?: string; photoUrl?: string }) =>
+    request<{ design: DesignDoc }>(`/api/designs/${id}/color-samples`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  removeColorSample: (id: string, sampleId: string) =>
+    request<DesignDoc>(`/api/designs/${id}/color-samples/${sampleId}`, { method: 'DELETE' }),
+
   printTiles: (id: string, paper = 'A1') =>
     request<{
       code: string;

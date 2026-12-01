@@ -71,6 +71,7 @@ import { demoPanelSummary, ensurePanelDemo } from './demo';
 import {
   computeSheetFrame,
   exportPanelSheets,
+  exportNestSheet,
   exportPrintSheets,
   exportTiledSheets,
   printFileDir,
@@ -753,6 +754,58 @@ app.post('/api/media/generate', async (req, reply) => {
   } catch (err) {
     return reply.code(502).send({ error: (err as Error).message });
   }
+});
+
+/** 卷材排版：按门店卷宽把板件排到一卷，出排版图 */
+app.post('/api/designs/:id/print/nest', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  const body = (req.body ?? {}) as { rollWidthMm?: number; gapMm?: number };
+  const vehicle = resolveVehicle(design.vehicleId);
+  try {
+    return await exportNestSheet(design, vehicle, {
+      rollWidthMm: body.rollWidthMm,
+      gapMm: body.gapMm,
+    });
+  } catch (err) {
+    return reply.code(400).send({ error: (err as Error).message });
+  }
+});
+
+/** 门店色样：新增 / 删除 */
+app.post('/api/designs/:id/color-samples', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  const body = (req.body ?? {}) as { material?: string; code?: string; note?: string; photoUrl?: string };
+  if (!body.material && !body.code) return reply.code(400).send({ error: '至少填材料或色号' });
+  const sample = {
+    id: `cs_${Math.random().toString(36).slice(2, 10)}`,
+    material: body.material ?? '',
+    code: body.code ?? '',
+    note: body.note ?? '',
+    photoUrl: body.photoUrl,
+    createdAt: new Date().toISOString(),
+  };
+  const next: DesignDoc = {
+    ...design,
+    colorSamples: [...(design.colorSamples ?? []), sample],
+    updatedAt: new Date().toISOString(),
+  };
+  return { design: persistDesign(next), sample };
+});
+
+app.delete('/api/designs/:id/color-samples/:sampleId', async (req, reply) => {
+  const { id, sampleId } = req.params as { id: string; sampleId: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  const next: DesignDoc = {
+    ...design,
+    colorSamples: (design.colorSamples ?? []).filter((s) => s.id !== sampleId),
+    updatedAt: new Date().toISOString(),
+  };
+  return persistDesign(next);
 });
 
 /* --------------------------------- 供应商 --------------------------------- */

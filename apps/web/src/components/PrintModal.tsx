@@ -34,6 +34,9 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
   const [tilePaper, setTilePaper] = useState<'A3' | 'A2' | 'A1' | 'A0'>('A1');
   const [baking, setBaking] = useState('');
   const [panels, setPanels] = useState<Awaited<ReturnType<typeof api.printPanels>> | null>(null);
+  const [rollWidth, setRollWidth] = useState(1520);
+  const [nest, setNest] = useState<Awaited<ReturnType<typeof api.printNest>> | null>(null);
+  const [sampleDraft, setSampleDraft] = useState({ material: '', code: '', note: '' });
   const [checks, setChecks] = useState<Record<string, { x: string; y: string; margin: string }>>({});
   const [photoBusy, setPhotoBusy] = useState('');
   const [bakes, setBakes] = useState<Array<{ surface: string; url: string; pxW: number; pxH: number }>>([]);
@@ -633,6 +636,124 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
               ))}
             </div>
           )}
+
+          <div className="calib" style={{ marginTop: 20 }}>
+            <div className="calib-head">
+              <b>卷材排版</b>
+              <span>
+                卷宽
+                <input
+                  type="number"
+                  min={300}
+                  max={5000}
+                  value={rollWidth}
+                  onChange={(e) => setRollWidth(Number(e.target.value) || 1520)}
+                  style={{ width: 70 }}
+                />
+                mm
+              </span>
+              <button
+                className="text-btn"
+                onClick={async () => {
+                  try {
+                    const res = await api.printNest(design.id, { rollWidthMm: rollWidth, gapMm: 20 });
+                    setNest(res);
+                  } catch (err) {
+                    onError((err as Error).message);
+                  }
+                }}
+              >
+                生成排版
+              </button>
+            </div>
+            {nest ? (
+              <div style={{ fontSize: 12, lineHeight: 1.9 }}>
+                用料 <b>{nest.rollLengthMm}mm</b>（约 {(nest.rollLengthMm / 1000).toFixed(2)}m）　利用率{' '}
+                <b>{Math.round(nest.utilization * 100)}%</b>　间隙 {nest.gapMm}mm
+                <div style={{ color: 'var(--text-3)' }}>
+                  {nest.pieces.map((p) => `${p.name} ${p.width}×${p.height}`).join('　')}
+                </div>
+                <a href={nest.url} target="_blank" rel="noreferrer">
+                  打开排版图
+                </a>
+                {nest.warnings.map((w) => (
+                  <div key={w} style={{ color: 'var(--danger, #d33)' }}>
+                    {w}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="hint" style={{ fontSize: 12 }}>
+                按门店卷宽把板件排到一卷上，给出用料长度与排版图；片间距固定 20mm。
+              </p>
+            )}
+          </div>
+
+          <div className="calib" style={{ marginTop: 16 }}>
+            <div className="calib-head">
+              <b>门店色样</b>
+              <span style={{ fontSize: 11, color: 'var(--text-3)' }}>打样后记录材料/色号，供门店与客户确认</span>
+            </div>
+            {(design.colorSamples ?? []).map((sample) => (
+              <div key={sample.id} style={{ display: 'flex', gap: 8, fontSize: 12, alignItems: 'center', marginTop: 4 }}>
+                <b>{sample.material || '未填材料'}</b>
+                <span>{sample.code}</span>
+                <span style={{ color: 'var(--text-3)' }}>{sample.note}</span>
+                <button
+                  className="text-btn"
+                  style={{ marginLeft: 'auto' }}
+                  onClick={async () => {
+                    try {
+                      const updated = await api.removeColorSample(design.id, sample.id);
+                      onDesign(updated);
+                    } catch (err) {
+                      onError((err as Error).message);
+                    }
+                  }}
+                >
+                  删除
+                </button>
+              </div>
+            ))}
+            <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+              <input
+                placeholder="材料（如 3M 2080）"
+                value={sampleDraft.material}
+                onChange={(e) => setSampleDraft({ ...sampleDraft, material: e.target.value })}
+                style={{ width: 150 }}
+              />
+              <input
+                placeholder="色号 / 打样编号"
+                value={sampleDraft.code}
+                onChange={(e) => setSampleDraft({ ...sampleDraft, code: e.target.value })}
+                style={{ width: 130 }}
+              />
+              <input
+                placeholder="备注（色差、覆膜…）"
+                value={sampleDraft.note}
+                onChange={(e) => setSampleDraft({ ...sampleDraft, note: e.target.value })}
+                style={{ flex: 1, minWidth: 120 }}
+              />
+              <button
+                className="text-btn"
+                onClick={async () => {
+                  if (!sampleDraft.material && !sampleDraft.code) {
+                    onError('至少填材料或色号');
+                    return;
+                  }
+                  try {
+                    const res = await api.addColorSample(design.id, sampleDraft);
+                    onDesign(res.design);
+                    setSampleDraft({ material: '', code: '', note: '' });
+                  } catch (err) {
+                    onError((err as Error).message);
+                  }
+                }}
+              >
+                记录色样
+              </button>
+            </div>
+          </div>
 
           {manifest && (
             <div style={{ marginTop: 14 }}>

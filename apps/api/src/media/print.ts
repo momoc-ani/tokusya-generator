@@ -13,6 +13,7 @@ import {
 } from '@tokusya/shared';
 import { DATA_DIR, MEDIA_DIR, newId } from '../store';
 import { panelSizeFor } from '../photo/draft';
+import { nestOnRoll } from '@tokusya/shared';
 import {
   findSeamCrossings,
   panelSeamEdges,
@@ -1146,5 +1147,103 @@ export async function exportPanelSheets(design: DesignDoc, vehicle: VehicleSpec)
     panels: sheets,
     seams,
     warnings,
+  };
+}
+
+/* ------------------------------ 卷材排版 ------------------------------ */
+
+export interface NestManifest {
+  code: string;
+  rollWidthMm: number;
+  rollLengthMm: number;
+  utilization: number;
+  gapMm: number;
+  pieces: Array<{ panelId: string; name: string; x: number; y: number; width: number; height: number }>;
+  url: string;
+  warnings: string[];
+}
+
+/**
+ * 卷材排版：把板件按门店卷宽排到一卷上，出一张排版图。
+ * 板件尺寸 = 实测/资料尺寸 + 两侧出血 + 跨缝搭接。
+ */
+export async function exportNestSheet(
+  design: DesignDoc,
+  vehicle: VehicleSpec,
+  options: { rollWidthMm?: number; gapMm?: number } = {},
+): Promise<NestManifest> {
+  fs.mkdirSync(PRINT_DIR, { recursive: true });
+  const code = `TKN-${newId('').slice(0, 8).toUpperCase()}`;
+  const panels = vehicle.panels ?? [];
+  const bleed = design.print?.bleedMm ?? 0;
+  const overlap = resolveSeamOverlap(design);
+  const seams = findSeamCrossings(design, vehicle);
+
+  const pieces = panels.map((panel) => {
+    const real = panelRealSize(design, vehicle, panel, panel.surface);
+    const edges = panelSeamEdges(seams, panel.id);
+    const extraW = (edges.start ? overlap : 0) + (edges.end ? overlap : 0);
+    return {
+      id: panel.id,
+      label: panel.name,
+      widthMm: Math.round(real.widthMm + bleed * 2 + extraW),
+      heightMm: Math.round(real.heightMm + bleed * 2),
+      allowRotate: false,
+    };
+  });
+
+  const layout = nestOnRoll(pieces, {
+    rollWidthMm: options.rollWidthMm ?? 1520,
+    gapMm: options.gapMm ?? 20,
+    marginMm: 15,
+    tailMm: 30,
+  });
+
+  // 排版图只用于对位与备料，不要求 1:1：按 1000px 宽自适应，保证可读
+  const W = layout.rollWidthMm;
+  const H = Math.max(200, layout.rollLengthMm);
+  const pxW = 1000;
+  const pxH = Math.round((pxW * H) / W);
+  const pieceMarkup = layout.pieces
+    .map((piece) => {
+      const name = pieces.find((p) => p.id === piece.id)?.label ?? piece.id;
+      return `<g>
+        <rect x="${piece.x}" y="${piece.y}" width="${piece.width}" height="${piece.height}"
+              fill="#f4f1fb" stroke="#6b3fa0" stroke-width="2"/>
+        <text x="${piece.x + 18}" y="${piece.y + 42}" font-size="30" font-weight="700" fill="#3b1f6e" font-family="${FONT}">${esc(name)}</text>
+        <text x="${piece.x + 18}" y="${piece.y + 82}" font-size="26" fill="#6b7280" font-family="${FONT}">${piece.width} × ${piece.height} mm</text>
+        <text x="${piece.x + 18}" y="${piece.y + 118}" font-size="22" fill="#9aa3b2" font-family="${FONT}">页 ${piece.id}</text>
+      </g>`;
+    })
+    .join('');
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${pxW}" height="${pxH}"
+    viewBox="0 0 ${W} ${H}">
+    <rect width="${W}" height="${H}" fill="#ffffff" stroke="#111318" stroke-width="4"/>
+    ${pieceMarkup}
+    <text x="${W - 20}" y="${H - 20}" font-size="24" fill="#9aa3b2" text-anchor="end" font-family="${FONT}">
+      卷宽 ${W}mm · 用料 ${layout.rollLengthMm}mm · 利用率 ${(layout.utilization * 100).toFixed(0)}% · 比例自适应（非 1:1）
+    </text>
+  </svg>`;
+
+  const fileName = `${code}-nest.svg`;
+  fs.writeFileSync(path.join(PRINT_DIR, fileName), svg, 'utf8');
+
+  return {
+    code,
+    rollWidthMm: layout.rollWidthMm,
+    rollLengthMm: layout.rollLengthMm,
+    utilization: Number(layout.utilization.toFixed(3)),
+    gapMm: layout.gapMm,
+    pieces: layout.pieces.map((p) => ({
+      panelId: p.id,
+      name: pieces.find((x) => x.id === p.id)?.label ?? p.id,
+      x: p.x,
+      y: p.y,
+      width: p.width,
+      height: p.height,
+    })),
+    url: `/prints/${fileName}`,
+    warnings: layout.warnings,
   };
 }
