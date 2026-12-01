@@ -325,3 +325,39 @@ describe('G6 官方模型的板件数据（B 柱可判定）', () => {
     expect(pick(report, 'composition-pillar').level).toBe('pass');
   });
 });
+
+describe('程序化车型 xpeng-g6 的板件数据', () => {
+  const car = VEHICLES.find((v) => v.id === 'xpeng-g6')!;
+  const panels = listVehiclePanels(car);
+
+  it('四门齐全：左前/左后/右前/右后', () => {
+    expect(panels.map((p) => p.name)).toEqual(['左前门', '左后门', '右前门', '右后门']);
+    expect(panels.every((p) => p.id.startsWith('front-door') || p.id.startsWith('rear-door'))).toBe(true);
+  });
+
+  it('两侧 B 柱都能算出来', () => {
+    expect(bPillarZones(panels, 'left')).toEqual([[0.56, 0.59]]);
+    expect(bPillarZones(panels, 'right')).toEqual([[0.41, 0.44]]);
+  });
+
+  it('板件宽度与面宽一致：0.38×2550≈970、0.30×2550≈765', () => {
+    const side = car.surfaces.left.extent[0] * 1000; // 2.55m → 2550mm
+    const front = panels.find((p) => p.id === 'front-door-l')!;
+    const rear = panels.find((p) => p.id === 'rear-door-l')!;
+    const width = (p: typeof front) => Math.abs(p.uRange[1] - p.uRange[0]) * side;
+    expect(Math.abs(width(front) - front.sizeMm!.widthMm)).toBeLessThan(5);
+    expect(Math.abs(width(rear) - rear.sizeMm!.widthMm)).toBeLessThan(5);
+  });
+
+  it('右侧角色压到 0.42 → fail；留在右前门内 → pass', () => {
+    const crossing = runPreflight(
+      base({ panels, decals: [decal({ name: '角色立绘', surface: 'right', u: -0.08, width: 0.3 })] }),
+    );
+    expect(pick(crossing, 'composition-pillar').level).toBe('fail');
+
+    const inside = runPreflight(
+      base({ panels, decals: [decal({ name: '角色立绘', surface: 'right', u: -0.28, width: 0.2 })] }),
+    );
+    expect(pick(inside, 'composition-pillar').level).toBe('pass');
+  });
+});

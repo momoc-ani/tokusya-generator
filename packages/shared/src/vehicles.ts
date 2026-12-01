@@ -170,6 +170,58 @@ export const VEHICLES: VehicleSpec[] = [
         probe: { origin: [0.5, 0.46, -0.7], dir: [0, 0, 1] },
       },
     },
+    // 四门板件：u 分档与官方模型一致（左侧 u+ 指车头，右侧镜像），B 柱落在 [0.56,0.59] / [0.41,0.44]
+    panels: [
+      {
+        id: 'front-door-l',
+        name: '左前门',
+        surface: 'left',
+        uRange: [0.59, 0.97],
+        vRange: [0.18, 0.84],
+        // 0.38 × 2 550mm ≈ 970mm 门宽；0.66 × 740mm ≈ 490mm
+        sizeMm: { widthMm: 970, heightMm: 490 },
+        referencePoints: [
+          { label: '上后角', u: 0.97, v: 0.18 },
+          { label: '下前角', u: 0.59, v: 0.84 },
+        ],
+      },
+      {
+        id: 'rear-door-l',
+        name: '左后门',
+        surface: 'left',
+        uRange: [0.26, 0.56],
+        vRange: [0.18, 0.84],
+        sizeMm: { widthMm: 765, heightMm: 490 },
+        referencePoints: [
+          { label: '上前角', u: 0.56, v: 0.18 },
+          { label: '下后角', u: 0.26, v: 0.84 },
+        ],
+      },
+      {
+        id: 'front-door-r',
+        name: '右前门',
+        surface: 'right',
+        uRange: [0.03, 0.41],
+        vRange: [0.18, 0.84],
+        sizeMm: { widthMm: 970, heightMm: 490 },
+        referencePoints: [
+          { label: '上后角', u: 0.03, v: 0.18 },
+          { label: '下前角', u: 0.41, v: 0.84 },
+        ],
+      },
+      {
+        id: 'rear-door-r',
+        name: '右后门',
+        surface: 'right',
+        uRange: [0.44, 0.74],
+        vRange: [0.18, 0.84],
+        sizeMm: { widthMm: 765, heightMm: 490 },
+        referencePoints: [
+          { label: '上后角', u: 0.44, v: 0.18 },
+          { label: '下前角', u: 0.74, v: 0.84 },
+        ],
+      },
+    ],
     views: {
       front: [0, 0.14, 1],
       side: [1, 0.1, 0],
