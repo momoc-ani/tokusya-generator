@@ -55,6 +55,8 @@ import { generateWithProvider, importFromUrl, probeProvider } from './media/adap
 import { listAdapters, CUSTOM_PROVIDER_DIR, invalidateAdapterCache } from './media/registry';
 import { validateProviderFile } from './media/validate';
 import { buildIntegrationPrompt } from './media/contract-prompt';
+import { calibrateVehicle } from './calibration/calibrate';
+import { listVehicleDrafts, resolveModelPath, saveVehicleDraft } from './calibration/drafts';
 import { computeSheetFrame, exportPrintSheets, exportTiledSheets, printFileDir } from './media/print';
 import { runChat } from './ai/engine';
 
@@ -239,6 +241,44 @@ app.patch('/api/designs/:id/anchors/:anchorId', async (req, reply) => {
   );
   return persistDesign({ ...design, anchors, updatedAt: new Date().toISOString() });
 });
+
+/* -------------------------------- 车模标定 -------------------------------- */
+
+/** 服务端几何标定：读模型 → 归一化 → 六面探针推断（AI agent 可调用） */
+app.post('/api/vehicles/calibrate', async (req, reply) => {
+  const body = (req.body ?? {}) as {
+    path?: string;
+    targetLength?: number;
+    front?: 'auto' | 'keep' | 'flip';
+    saveDraft?: boolean;
+  };
+  const resolved = resolveModelPath(body.path ?? 'vehicles/g6/G6.glb');
+  if (!resolved.file) return reply.code(400).send({ error: resolved.error });
+
+  try {
+    const started = Date.now();
+    const result = await calibrateVehicle(resolved.file, body.targetLength, body.front ?? 'auto');
+    const draft =
+      body.saveDraft === false
+        ? null
+        : saveVehicleDraft(result.spec, {
+            file: path.relative(API_ROOT, resolved.file),
+            stats: result.stats,
+            warnings: result.warnings,
+          });
+    return {
+      ...result,
+      file: path.relative(API_ROOT, resolved.file),
+      elapsedMs: Date.now() - started,
+      draftId: draft?.id,
+    };
+  } catch (err) {
+    app.log.error(err);
+    return reply.code(500).send({ error: (err as Error).message });
+  }
+});
+
+app.get('/api/vehicles/drafts', async () => listVehicleDrafts());
 
 /* --------------------------------- 打印校验 -------------------------------- */
 

@@ -13,6 +13,8 @@ import {
   listVehicleIds,
 } from '@tokusya/shared';
 import { listMedia, listProviders, newId } from '../store';
+import { calibrateVehicle } from '../calibration/calibrate';
+import { resolveModelPath, saveVehicleDraft } from '../calibration/drafts';
 import { generateWithProvider } from '../media/adapters';
 
 const FINISH: Record<string, Partial<Paint>> = {
@@ -312,6 +314,23 @@ export const TOOL_DEFINITIONS = [
   {
     type: 'function' as const,
     function: {
+      name: 'calibrate_vehicle',
+      description:
+        '对待接入的车模做几何标定：解析模型、归一化朝向与尺寸、推断六个语义面探针，产出车系草稿。用户提到「接入新车/标定车模/调整探针」时使用。',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', description: '模型路径，相对 web/public 或 data/uploads，如 vehicles/g6/G6.glb' },
+          target_length: { type: 'number', description: '目标车长（米），缺省用模型自身长度' },
+          front: { type: 'string', enum: ['auto', 'keep', 'flip'], description: '车头朝向判定，默认 auto' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
       name: 'get_design',
       description: '读取当前设计稿的完整状态（车漆、贴花、机位、车系）。',
       parameters: { type: 'object', additionalProperties: false, properties: {} },
@@ -337,6 +356,8 @@ export function toolTitle(name: string, args: Record<string, unknown>): string {
       return `检索素材 · ${args.query}`;
     case 'generate_image':
       return `生成图案 · ${String(args.prompt).slice(0, 20)}`;
+    case 'calibrate_vehicle':
+      return `标定车模 · ${args.path ?? 'G6'}`;
     case 'get_design':
       return '读取设计稿';
     default:
@@ -492,6 +513,30 @@ export async function executeTool(
         return { ok: true, summary: `已生成「${asset.name}」`, result: { id: asset.id, url: asset.url } };
       } catch (err) {
         return { ok: false, summary: (err as Error).message };
+      }
+    }
+    case 'calibrate_vehicle': {
+      const resolved = resolveModelPath(str('path') ?? 'vehicles/g6/G6.glb');
+      if (!resolved.file) return { ok: false, summary: resolved.error ?? '模型路径不可用' };
+      try {
+        const result = await calibrateVehicle(
+          resolved.file,
+          num('target_length'),
+          (str('front') as 'auto' | 'keep' | 'flip') ?? 'auto',
+        );
+        const draft = saveVehicleDraft(result.spec, {
+          file: resolved.file,
+          stats: result.stats,
+          warnings: result.warnings,
+        });
+        const hitCount = Object.values(result.stats.hits).filter(Boolean).length;
+        return {
+          ok: true,
+          summary: `标定完成：${hitCount}/6 面命中，车长 ${result.stats.model.length}m，草稿 ${draft.id}`,
+          result: { spec: result.spec, stats: result.stats, warnings: result.warnings, draftId: draft.id },
+        };
+      } catch (err) {
+        return { ok: false, summary: `标定失败：${(err as Error).message}` };
       }
     }
     case 'get_design':
