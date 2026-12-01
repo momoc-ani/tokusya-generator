@@ -324,6 +324,7 @@ export const TOOL_DEFINITIONS = [
           path: { type: 'string', description: '模型路径，相对 web/public 或 data/uploads，如 vehicles/g6/G6.glb' },
           target_length: { type: 'number', description: '目标车长（米），缺省用模型自身长度' },
           front: { type: 'string', enum: ['auto', 'keep', 'flip'], description: '车头朝向判定，默认 auto' },
+          wheels_path: { type: 'string', description: '独立轮毂模型路径（可选），用于补半径/轮距并辅助轴距' },
         },
       },
     },
@@ -519,10 +520,19 @@ export async function executeTool(
       const resolved = resolveModelPath(str('path') ?? 'vehicles/g6/G6.glb');
       if (!resolved.file) return { ok: false, summary: resolved.error ?? '模型路径不可用' };
       try {
+        let wheelArg: { file: string; url: string } | undefined;
+        const wheelsPath = str('wheels_path');
+        if (wheelsPath) {
+          const wheelResolved = resolveModelPath(wheelsPath);
+          if (wheelResolved.file) {
+            wheelArg = { file: wheelResolved.file, url: `/${wheelsPath.replace(/^\/+/, '')}` };
+          }
+        }
         const result = await calibrateVehicle(
           resolved.file,
           num('target_length'),
           (str('front') as 'auto' | 'keep' | 'flip') ?? 'auto',
+          wheelArg,
         );
         const draft = saveVehicleDraft(result.spec, {
           file: resolved.file,

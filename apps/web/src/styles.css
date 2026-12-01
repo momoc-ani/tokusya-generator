@@ -2104,3 +2104,30 @@ select.vehicle {
 .probe-hit.bad {
   color: var(--amber);
 }
+
+.probe-wheels {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.probe-wheels input {
+  width: 92px;
+  padding: 4px 7px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.probe-wheel-tag {
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--cyan);
+}
+
+.probe-wheel-tag.muted {
+  color: var(--text-3);
+}

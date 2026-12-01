@@ -209,6 +209,34 @@ export function ProbePanel({ onClose, onAdopted, onError, onToast }: Props) {
               {loading && <div className="probe-loading"><span className="spin" /> 加载模型…</div>}
             </div>
 
+            <div className="probe-wheels">
+              <span>轴距</span>
+              <input
+                type="number"
+                step={10}
+                value={spec?.dimensions?.wheelbase ?? 0}
+                onChange={(e) => {
+                  if (!spec) return;
+                  const wheelbase = Number(e.target.value);
+                  setSpec({
+                    ...spec,
+                    dimensions: { ...spec.dimensions!, wheelbase },
+                    ...(spec.wheels ? { wheels: { ...spec.wheels, wheelbaseMm: wheelbase } } : {}),
+                  });
+                }}
+              />
+              <span>mm</span>
+              {spec?.wheels ? (
+                <>
+                  <span className="probe-wheel-tag">
+                    轮毂 {spec.wheels.radiusMm}mm 半径 · 轮距 {spec.wheels.trackMm}mm
+                  </span>
+                </>
+              ) : (
+                <span className="probe-wheel-tag muted">未并入轮毂文件</span>
+              )}
+            </div>
+
             <div className="probe-table">
               <div className="probe-row probe-title">
                 <span>面</span>

@@ -12,7 +12,7 @@ export interface Normalization {
 
 export interface CalibrationResult {
   spec: {
-    mount: VehicleSpec['mount'];
+    mount?: VehicleSpec['mount'];
     targetLength: number;
     rotationY: number;
     bodyMeshes: string[];
@@ -20,12 +20,14 @@ export interface CalibrationResult {
     dimensions: NonNullable<VehicleSpec['dimensions']>;
     surfaces: Record<SurfaceId, SurfaceSpec>;
     views: VehicleSpec['views'];
+    wheels?: NonNullable<VehicleSpec['wheels']>;
   };
   stats: {
     triangles: number;
     model: { length: number; width: number; height: number };
     hits: Record<string, { distance: number; pointMm: [number, number, number] } | null>;
     frontReliability: 'high' | 'low';
+    wheelbase: { valueMm: number; probes: Array<Record<string, unknown>> };
   };
   warnings: string[];
   normalization: Normalization;
@@ -67,6 +69,77 @@ function estimateWheelbase(soup: TriangleSoup, L: number, W: number, H: number):
   // 真实车轮轴距通常 0.45–0.72 倍车长；超出说明没识别到轮组（如轮毂是独立文件）
   const ratio = wheelbase / L;
   return ratio > 0.45 && ratio < 0.72 ? wheelbase : null;
+}
+
+/**
+ * 轮拱法测轴距：沿车身侧面等距打水平射线，轮拱开口处射线会“陷进去”，
+ * 这些 z 区间聚成两簇，两簇中心距即轴距（对轮毂为独立文件的模型有效）。
+ */
+function estimateWheelbaseFromArches(
+  soup: TriangleSoup,
+  L: number,
+  W: number,
+  H: number,
+  debug?: Array<Record<string, unknown>>,
+): number | null {
+  const heights = [0.42, 0.34, 0.26, 0.5];
+  let best: number | null = null;
+
+  for (const ratioY of heights) {
+    const samples: Array<{ z: number; x: number | null }> = [];
+    const step = L / 260;
+    const y = H * ratioY;
+
+    for (let z = -L / 2 + step; z <= L / 2 - step; z += step) {
+      const hit = raycast(soup, [W / 2 + 2, y, z], [-1, 0, 0], 6);
+      samples.push({ z, x: hit ? hit.point[0] : null });
+    }
+    const xs = samples.filter((s) => s.x !== null).map((s) => s.x as number).sort((a, b) => a - b);
+    if (xs.length < 40) {
+      debug?.push({ height: ratioY, reason: 'too-few-hits', hits: xs.length });
+      continue;
+    }
+    const panelX = xs[Math.floor(xs.length / 2)];
+    const archZs = samples.filter((s) => s.x === null || s.x < panelX - 0.1).map((s) => s.z);
+
+    const clusters: number[][] = [];
+    for (const z of archZs) {
+      const last = clusters[clusters.length - 1];
+      if (!last || z - last[last.length - 1] > 0.35) clusters.push([z]);
+      else last.push(z);
+    }
+    const centers = clusters
+      .filter((cluster) => cluster.length >= 4)
+      .map((cluster) => cluster.reduce((sum, v) => sum + v, 0) / cluster.length);
+
+    debug?.push({
+      height: Number(ratioY.toFixed(2)),
+      panelX: Number(panelX.toFixed(2)),
+      archSamples: archZs.length,
+      centers: centers.map((c) => Number(c.toFixed(2))),
+    });
+
+    // 车头/车尾的断口也会形成“开口”，按 |z| 过滤掉两端
+    const middle = centers.filter((z) => Math.abs(z) < L * 0.42);
+    if (middle.length >= 2) {
+      middle.sort((a, b) => a - b);
+      const wheelbase = middle[middle.length - 1] - middle[0];
+      const ratio = wheelbase / L;
+      if (ratio > 0.45 && ratio < 0.72) {
+        best = wheelbase;
+        break;
+      }
+    }
+  }
+
+  return best;
+}
+
+function normalizeDeg(deg: number): number {
+  let value = deg % 360;
+  if (value > 180) value -= 360;
+  if (value <= -180) value += 360;
+  return value;
 }
 
 function size(soup: TriangleSoup) {
@@ -152,6 +225,7 @@ export async function calibrateVehicle(
   file: string,
   targetLength?: number,
   frontMode: 'auto' | 'keep' | 'flip' = 'auto',
+  wheels?: { file: string; url: string },
 ): Promise<CalibrationResult> {
   const warnings: string[] = [];
   let soup = await loadTriangles(file);
@@ -272,8 +346,36 @@ export async function calibrateVehicle(
     };
   }
 
-  const wheelbase = estimateWheelbase(soup, L, W, H);
-  if (!wheelbase) warnings.push('未识别到轮组，轴距留空（可手动填）。');
+  const archDebug: Array<Record<string, unknown>> = [];
+  const wheelbase =
+    estimateWheelbaseFromArches(soup, L, W, H, archDebug) ?? estimateWheelbase(soup, L, W, H);
+  if (!wheelbase) warnings.push('未识别到轮拱/轮组，轴距留空（可手动填）。');
+
+  // 独立轮毂文件：只取半径与宽度（文件通常只有一只轮子）
+  let wheelSpec: NonNullable<VehicleSpec['wheels']> | undefined;
+  if (wheels) {
+    try {
+      const wheelSoup = await loadTriangles(wheels.file);
+      const wd = size(wheelSoup);
+      const radiusM = (Math.max(wd.w, wd.d, wd.h) / 2) * scale;
+      const widthM = Math.min(wd.w, wd.d, wd.h) * scale;
+      if (wheelbase) {
+        wheelSpec = {
+          glbUrl: wheels.url,
+          wheelbaseMm: Math.round(wheelbase * 1000),
+          trackMm: Math.round(W * 1000 * 0.75),
+          radiusMm: Math.round(radiusM * 1000),
+        };
+        warnings.push(
+          `轮毂已并入：半径 ${Math.round(radiusM * 1000)}mm、宽 ${Math.round(widthM * 1000)}mm；轮距按车宽 0.75 估算，可在面板修正。`,
+        );
+      } else {
+        warnings.push('已加载轮毂文件，但未测出轴距，暂不写入轮毂配置。');
+      }
+    } catch (err) {
+      warnings.push(`轮毂文件解析失败：${(err as Error).message}`);
+    }
+  }
 
   const bodyMeshes = original.paintMeshNames.length
     ? original.paintMeshNames
@@ -283,9 +385,10 @@ export async function calibrateVehicle(
 
   return {
     spec: {
-      mount: { upAxis: 'y', frontAxis: 'z', frontSign: 1 },
+      // 标定在服务端把模型转到了「车头 +Z」，客户端要施加同一个 Y 旋转
+      // three 的 rotateY(θ) 把 +X 转到 -Z，所以对齐 Z 需要 -90°；翻转再 +180°
+      rotationY: normalizeDeg((rotateToZ ? -90 : 0) + (shouldFlip ? 180 : 0)),
       targetLength: Number((targetLength ?? L).toFixed(3)),
-      rotationY: 0,
       bodyMeshes,
       paintMaterials,
       dimensions: {
@@ -301,12 +404,14 @@ export async function calibrateVehicle(
         top: [0, 1, 0.0001],
         rear: [0, 0.14, -1],
       },
+      ...(wheelSpec ? { wheels: wheelSpec } : {}),
     },
     stats: {
       triangles: soup.triangles,
       model: { length: Number(L.toFixed(2)), width: Number(W.toFixed(2)), height: Number(H.toFixed(2)) },
       hits,
       frontReliability: shouldFlip ? 'low' : 'high',
+      wheelbase: { valueMm: wheelbase ? Math.round(wheelbase * 1000) : 0, probes: archDebug },
     },
     warnings,
     normalization: { rotateToZ, flipped: shouldFlip, translate },

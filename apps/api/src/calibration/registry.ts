@@ -46,12 +46,13 @@ export function draftToVehicleSpec(
     modelUrl,
     format: (SUPPORTED.includes(ext) ? ext : 'glb') as NonNullable<VehicleSpec['format']>,
     targetLength: draft.spec?.targetLength ?? 4.7,
-    rotationY: 0,
-    mount: draft.spec?.mount ?? { upAxis: 'y', frontAxis: 'z', frontSign: 1 },
+    ...(draft.spec?.mount ? { mount: draft.spec.mount } : {}),
+    rotationY: draft.spec?.rotationY ?? 0,
     bodyMeshes: draft.spec?.bodyMeshes ?? [],
     paintMaterials: draft.spec?.paintMaterials ?? [],
     dimensions,
     surfaces: draft.spec?.surfaces as Record<SurfaceId, VehicleSpec['surfaces'][SurfaceId]>,
+    ...(draft.spec?.wheels ? { wheels: draft.spec.wheels } : {}),
     views: draft.spec?.views ?? { front: [0, 0.14, 1], side: [1, 0.1, 0], top: [0, 1, 0.0001], rear: [0, 0.14, -1] },
   };
 }

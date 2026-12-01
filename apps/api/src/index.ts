@@ -254,13 +254,24 @@ app.post('/api/vehicles/calibrate', async (req, reply) => {
     targetLength?: number;
     front?: 'auto' | 'keep' | 'flip';
     saveDraft?: boolean;
+    wheelsPath?: string;
   };
   const resolved = resolveModelPath(body.path ?? 'vehicles/g6/G6.glb');
   if (!resolved.file) return reply.code(400).send({ error: resolved.error });
 
+  let wheels: { file: string; url: string } | undefined;
+  if (body.wheelsPath) {
+    const wheelResolved = resolveModelPath(body.wheelsPath);
+    if (!wheelResolved.file) return reply.code(400).send({ error: wheelResolved.error });
+    wheels = {
+      file: wheelResolved.file,
+      url: '/' + body.wheelsPath.replace(/^\/+/, '').replace(/^vehicles\//, 'vehicles/'),
+    };
+  }
+
   try {
     const started = Date.now();
-    const result = await calibrateVehicle(resolved.file, body.targetLength, body.front ?? 'auto');
+    const result = await calibrateVehicle(resolved.file, body.targetLength, body.front ?? 'auto', wheels);
     const draft =
       body.saveDraft === false
         ? null
