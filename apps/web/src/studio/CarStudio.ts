@@ -44,6 +44,13 @@ export class CarStudio {
   private decalRoot = new THREE.Group();
   private anchorRoot = new THREE.Group();
   private helpers = new THREE.Group();
+  private probeRoot = new THREE.Group();
+  private probeDrag: {
+    key: string;
+    dir: THREE.Vector3;
+    plane: THREE.Plane;
+    anchor: THREE.Vector3;
+  } | null = null;
 
   private vehicle: VehicleSpec | null = null;
   private bodyMeshes: THREE.Mesh[] = [];
@@ -94,7 +101,7 @@ export class CarStudio {
 
     this.scene.background = new THREE.Color(0x0b0d11);
     this.scene.fog = new THREE.Fog(0x0b0d11, 26, 60);
-    this.scene.add(this.carRoot, this.decalRoot, this.anchorRoot, this.helpers);
+    this.scene.add(this.carRoot, this.decalRoot, this.anchorRoot, this.helpers, this.probeRoot);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -108,6 +115,7 @@ export class CarStudio {
     this.gltf = new GLTFLoader();
     this.gltf.setDRACOLoader(this.draco);
 
+    this.bindProbePointer();
     this.ro = new ResizeObserver(() => this.handleResize());
     this.ro.observe(container);
 
@@ -682,13 +690,101 @@ export class CarStudio {
     return tex;
   }
 
+  /** 探针拖动回调：返回面内归一化坐标 */
+  onProbeDrag?: (key: string, origin: [number, number, number]) => void;
+
+  private bindProbePointer() {
+    const el = this.renderer.domElement;
+    el.addEventListener(
+      'pointerdown',
+      (event: PointerEvent) => {
+        if (!this.probeRoot.children.length) return;
+        const rect = el.getBoundingClientRect();
+        // 屏幕距离命中：标记很小，用投影距离比射线更稳、热区也更大
+        let picked: { key: string; dir: THREE.Vector3; position: THREE.Vector3 } | null = null;
+        let bestDistance = 20;
+        const seen = new Set<string>();
+        for (const child of this.probeRoot.children) {
+          const key = child.userData.probeKey as string | undefined;
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          const projected = child.position.clone().project(this.camera);
+          const sx = rect.left + ((projected.x + 1) / 2) * rect.width;
+          const sy = rect.top + ((1 - projected.y) / 2) * rect.height;
+          const distance = Math.hypot(event.clientX - sx, event.clientY - sy);
+          if (distance < bestDistance) {
+            bestDistance = distance;
+            picked = {
+              key,
+              dir: (child.userData.probeDir as THREE.Vector3) ?? new THREE.Vector3(0, -1, 0),
+              position: child.position.clone(),
+            };
+          }
+        }
+        if (!picked) return;
+        // 拖动平面取“面向屏幕”的平面，再把结果投影回探针所在平面，
+        // 避免平面与视线接近平行时位移被放大
+        const viewDir = this.camera.getWorldDirection(new THREE.Vector3());
+        this.probeDrag = {
+          key: picked.key,
+          dir: picked.dir.clone(),
+          plane: new THREE.Plane().setFromNormalAndCoplanarPoint(viewDir, picked.position),
+          anchor: picked.position.clone(),
+        };
+        this.controls.enabled = false;
+        // 阻止 OrbitControls 抢事件（捕获阶段先于其冒泡监听）
+        event.stopPropagation();
+        event.preventDefault();
+      },
+      true,
+    );
+
+    el.addEventListener('pointermove', (event: PointerEvent) => {
+      if (!this.probeDrag) return;
+      const rect = el.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(ndc, this.camera);
+      const point = new THREE.Vector3();
+      if (!raycaster.ray.intersectPlane(this.probeDrag.plane, point)) return;
+
+      // 去掉沿法线方向的偏移，保证探针始终停留在原平面内
+      const offset = point.clone().sub(this.probeDrag.anchor);
+      offset.addScaledVector(this.probeDrag.dir, -offset.dot(this.probeDrag.dir));
+      const constrained = this.probeDrag.anchor.clone().add(offset);
+      const origin = this.worldToProbe(constrained);
+      this.onProbeDrag?.(this.probeDrag.key, origin);
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (!this.probeDrag) return;
+      this.probeDrag = null;
+      this.controls.enabled = true;
+    });
+  }
+
+  /** 世界坐标 → 包围盒归一化坐标 */
+  private worldToProbe(point: THREE.Vector3): [number, number, number] {
+    const box = this.bodyBox.isEmpty()
+      ? new THREE.Box3(new THREE.Vector3(-2.4, 0, -2.4), new THREE.Vector3(2.4, 1.6, 2.4))
+      : this.bodyBox;
+    const size = box.getSize(new THREE.Vector3());
+    const clamp = (value: number) => Math.min(2.2, Math.max(-1.2, value));
+    return [
+      clamp((point.x - box.min.x) / (size.x || 1)),
+      clamp((point.y - box.min.y) / (size.y || 1)),
+      clamp((point.z - box.min.z) / (size.z || 1)),
+    ];
+  }
+
   /* -------------------------------- 探针调试 ------------------------------- */
 
   /** 显示探针原点/命中点（标定面板用） */
   setProbeMarkers(markers: Array<{ key: string; origin: [number, number, number]; dir: [number, number, number]; hit?: [number, number, number] }>) {
-    this.helpers.children
-      .filter((child) => child.name.startsWith('probe-marker'))
-      .forEach((child) => this.helpers.remove(child));
+    this.clearGroup(this.probeRoot);
 
     for (const marker of markers) {
       const origin = this.probeToWorld(marker.origin);
@@ -701,13 +797,17 @@ export class CarStudio {
       );
       sphere.name = `probe-marker-origin-${marker.key}`;
       sphere.position.copy(origin);
-      this.helpers.add(sphere);
+      sphere.userData.probeKey = marker.key;
+      sphere.userData.probeDir = new THREE.Vector3(...marker.dir).normalize();
+      this.probeRoot.add(sphere);
 
       const label = this.makeLabel(marker.key.slice(0, 2).toUpperCase());
       label.scale.setScalar(0.18);
       label.position.copy(origin).add(new THREE.Vector3(0, 0.1, 0));
       label.name = `probe-marker-label-${marker.key}`;
-      this.helpers.add(label);
+      label.userData.probeKey = marker.key;
+      label.userData.probeDir = sphere.userData.probeDir;
+      this.probeRoot.add(label);
 
       if (hit) {
         const hitSphere = new THREE.Mesh(
@@ -716,14 +816,16 @@ export class CarStudio {
         );
         hitSphere.name = `probe-marker-hit-${marker.key}`;
         hitSphere.position.copy(hit);
-        this.helpers.add(hitSphere);
+        hitSphere.userData.probeKey = marker.key;
+        hitSphere.userData.probeDir = sphere.userData.probeDir;
+        this.probeRoot.add(hitSphere);
 
         const line = new THREE.Line(
           new THREE.BufferGeometry().setFromPoints([origin, hit]),
           new THREE.LineBasicMaterial({ color: 0x37e6ff, transparent: true, opacity: 0.5 }),
         );
         line.name = `probe-marker-ray-${marker.key}`;
-        this.helpers.add(line);
+        this.probeRoot.add(line);
       }
     }
   }

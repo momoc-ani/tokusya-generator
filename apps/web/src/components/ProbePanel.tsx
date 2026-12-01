@@ -34,14 +34,17 @@ export function ProbePanel({ onClose, onAdopted, onError, onToast }: Props) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [spec, setSpec] = useState<VehicleSpec | null>(null);
   const [hits, setHits] = useState<Record<string, [number, number, number] | null>>({});
-  const hitsRef = useRef(hits);
-  hitsRef.current = hits;
+  const specRef = useRef<VehicleSpec | null>(null);
+  specRef.current = spec;
+  const dragTimer = useRef<number | null>(null);
   const [name, setName] = useState('');
   const hostRef = useRef<HTMLDivElement>(null);
   const studioRef = useRef<CarStudio | null>(null);
   const [loading, setLoading] = useState(false);
 
   const active = useMemo(() => drafts.find((d) => d.id === activeId) ?? null, [drafts, activeId]);
+  const activeRef = useRef<Draft | null>(null);
+  activeRef.current = active;
 
   useEffect(() => {
     void (async () => {
@@ -72,6 +75,46 @@ export function ProbePanel({ onClose, onAdopted, onError, onToast }: Props) {
       studio.dispose();
       studioRef.current = null;
     };
+  }, []);
+
+  // 探针拖拽：拖动中即时更新标记，稍后统一做服务端命中校验
+  useEffect(() => {
+    const studio = studioRef.current;
+    if (!studio) return;
+    studio.onProbeDrag = (key, origin) => {
+      const surface = key as SurfaceId;
+      setSpec((prev) => {
+        if (!prev || !prev.surfaces[surface]?.probe) return prev;
+        return {
+          ...prev,
+          surfaces: {
+            ...prev.surfaces,
+            [surface]: { ...prev.surfaces[surface], probe: { ...prev.surfaces[surface].probe, origin } },
+          },
+        };
+      });
+      const latest = specRef.current;
+      if (latest) {
+        const targets = latest.surfaces;
+        studio.setProbeMarkers(
+          SURFACES.filter((item) => targets[item]?.probe).map((item) => ({
+            key: item,
+            origin: item === surface ? origin : targets[item].probe.origin,
+            dir: targets[item].probe.dir,
+          })),
+        );
+      }
+      if (dragTimer.current) window.clearTimeout(dragTimer.current);
+      dragTimer.current = window.setTimeout(() => {
+        const current = specRef.current;
+        if (current && studioRef.current) void recompute(studioRef.current, current, activeRef.current);
+      }, 260);
+    };
+    return () => {
+      studio.onProbeDrag = undefined;
+      if (dragTimer.current) window.clearTimeout(dragTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -236,6 +279,8 @@ export function ProbePanel({ onClose, onAdopted, onError, onToast }: Props) {
                 <span className="probe-wheel-tag muted">未并入轮毂文件</span>
               )}
             </div>
+
+            <div className="probe-tip">拖动预览里的粉色球即可调整探针；松手后自动做命中校验。</div>
 
             <div className="probe-table">
               <div className="probe-row probe-title">

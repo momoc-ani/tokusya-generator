@@ -2131,3 +2131,9 @@ select.vehicle {
 .probe-wheel-tag.muted {
   color: var(--text-3);
 }
+
+.probe-tip {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
