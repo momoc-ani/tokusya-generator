@@ -27,6 +27,7 @@ import { RetargetModal } from './components/RetargetModal';
 import { PhotoDraftModal } from './components/PhotoDraftModal';
 import { ViewsModal } from './components/ViewsModal';
 import { JobsModal } from './components/JobsModal';
+import { ShareModal } from './components/ShareModal';
 import type { CarStudio } from './studio/CarStudio';
 
 const LAST_CONVERSATION_KEY = 'tokusya.lastConversation';
@@ -56,6 +57,7 @@ export default function App() {
     | 'photo'
     | 'views'
     | 'jobs'
+    | 'share'
     | null
   >(null);
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null);
@@ -316,6 +318,9 @@ export default function App() {
         <button className="ghost-btn" onClick={() => setModal('jobs')} title="卷材排版 / 板件出图 等任务排队与状态">
           任务队列
         </button>
+        <button className="ghost-btn" onClick={() => setModal('share')} title="生成只读链接给客户/门店：看效果、看尺寸、留批注">
+          分享
+        </button>
         <button className="ghost-btn" onClick={() => setModal('print')}>
           打印校验
         </button>
@@ -480,6 +485,15 @@ export default function App() {
 
       {modal === 'jobs' && (
         <JobsModal onClose={() => setModal(null)} onError={(message) => notify(message, true)} />
+      )}
+
+      {modal === 'share' && design && (
+        <ShareModal
+          designId={design.id}
+          designName={design.name}
+          onClose={() => setModal(null)}
+          onError={(message) => notify(message, true)}
+        />
       )}
 
       {modal === 'print' && (

@@ -1,4 +1,4 @@
-import type { JobRecord } from '@tokusya/shared';
+import type { JobRecord, VehicleSpec } from '@tokusya/shared';
 import type {
   AiEngineConfig,
   ConversationMessage,
@@ -13,6 +13,36 @@ import type {
   RetargetReport,
   SurfaceId,
 } from '@tokusya/shared';
+
+export type ShareLink = {
+  token: string;
+  designId: string;
+  title: string;
+  createdAt: string;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  allowComments: boolean;
+  path: string;
+  active?: boolean;
+  daysLeft?: number;
+};
+
+export type ShareComment = {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
+  anchor?: { surface: string; u: number; v: number };
+};
+
+export type ShareView = {
+  share: { token: string; title: string; allowComments: boolean; daysLeft: number };
+  design: DesignDoc;
+  vehicle: { id: string; name: string; dimensions: VehicleSpec['dimensions'] };
+  preview: { surface: SurfaceId; surfaceLabel: string; realWidthMm: number; realHeightMm: number; decalCount: number }[];
+  print: DesignDoc['print'];
+  comments: ShareComment[];
+};
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -166,6 +196,19 @@ export const api = {
         decals: Array<{ id: string; name: string }>;
       }>;
     }>(`/api/designs/${id}/print/panels`, { method: 'POST' }),
+  createShare: (id: string, body: { title?: string; expiresInDays?: number | null; allowComments?: boolean }) =>
+    request<ShareLink>(`/api/designs/${id}/share`, { method: 'POST', body: JSON.stringify(body) }),
+
+  listShares: (id: string) => request<ShareLink[]>(`/api/designs/${id}/shares`),
+
+  revokeShare: (token: string) => request<{ ok: boolean }>(`/api/shares/${token}`, { method: 'DELETE' }),
+
+  /** 公开接口：不依赖本地设计稿状态 */
+  share: (token: string) => request<ShareView>(`/api/share/${token}`),
+
+  addShareComment: (token: string, body: { author?: string; body: string }) =>
+    request<ShareComment>(`/api/share/${token}/comments`, { method: 'POST', body: JSON.stringify(body) }),
+
   listJobs: () =>
     request<{ jobs: JobRecord[]; summary: Record<string, number> }>('/api/jobs'),
 

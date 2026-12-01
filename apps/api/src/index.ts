@@ -69,6 +69,7 @@ import { buildPhotoDraft, findPanel, resolvePanelSize } from './photo/draft';
 import { findBuiltinPattern } from './ai/tools';
 import { mapPhotoPoint, quadCenter } from './photo/frame';
 import { demoPanelSummary, ensurePanelDemo } from './demo';
+import { isShareActive, shareDaysLeft, sharePath, shareStore, type ShareComment } from './share';
 import {
   computeSheetFrame,
   exportPanelSheets,
@@ -218,6 +219,90 @@ app.post('/api/designs/:id/versions/:versionId/restore', async (req, reply) => {
   const restored = restoreVersion(id, versionId);
   if (!restored) return reply.code(404).send({ error: '版本不存在' });
   return restored;
+});
+
+/* -------------------------------- 分享链接 -------------------------------- */
+
+/** 生成（或复用）只读分享链接；标题/有效期/是否允许批注 */
+app.post('/api/designs/:id/share', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const design = getDesign(id);
+  if (!design) return reply.code(404).send({ error: '设计稿不存在' });
+  const body = (req.body ?? {}) as { title?: string; expiresInDays?: number | null; allowComments?: boolean };
+  const record = shareStore.create(id, {
+    title: body.title,
+    designName: design.name,
+    expiresInDays: body.expiresInDays,
+    allowComments: body.allowComments,
+  });
+  return { ...record, path: sharePath(record.token) };
+});
+
+app.get('/api/designs/:id/shares', async (req) => {
+  const { id } = req.params as { id: string };
+  return shareStore.listByDesign(id).map((s) => ({ ...s, path: sharePath(s.token) }));
+});
+
+app.delete('/api/shares/:token', async (req, reply) => {
+  const { token } = req.params as { token: string };
+  if (!shareStore.revoke(token)) return reply.code(404).send({ error: '分享链接不存在' });
+  return { ok: true };
+});
+
+/** 公开只读快照：不含对话、供应商配置等内部信息 */
+app.get('/api/share/:token', async (req, reply) => {
+  const { token } = req.params as { token: string };
+  const record = shareStore.find(token);
+  if (!record) return reply.code(404).send({ error: '分享链接不存在或已被撤销' });
+  const design = getDesign(record.designId);
+  if (!design) return reply.code(404).send({ error: '设计稿已删除' });
+  if (!isShareActive(record)) return reply.code(410).send({ error: '分享链接已过期或被撤销' });
+
+  const vehicle = resolveVehicle(design.vehicleId);
+  const preview = printableSurfaces(design).map((surface) => {
+    const frame = computeSheetFrame(design, vehicle, surface);
+    return {
+      surface,
+      surfaceLabel: SURFACE_LABELS[surface],
+      realWidthMm: Math.round(frame.realWmm),
+      realHeightMm: Math.round(frame.realHmm),
+      decalCount: design.decals.filter((d) => d.surface === surface && d.visible).length,
+    };
+  });
+
+  return {
+    share: { token: record.token, title: record.title, allowComments: record.allowComments, daysLeft: shareDaysLeft(record) },
+    /** 整个设计稿（字段与 DesignDoc 对齐，前端可直接复用只读渲染） */
+    design,
+    vehicle: { id: vehicle.id, name: vehicle.name, dimensions: vehicle.dimensions },
+    preview,
+    print: design.print,
+    comments: shareStore.listComments(token),
+  };
+});
+
+app.post('/api/share/:token/comments', async (req, reply) => {
+  const { token } = req.params as { token: string };
+  const record = shareStore.find(token);
+  if (!record) return reply.code(404).send({ error: '分享链接不存在或已被撤销' });
+  if (!isShareActive(record)) return reply.code(410).send({ error: '分享链接已过期或被撤销' });
+  if (!record.allowComments) return reply.code(403).send({ error: '该分享未开放批注' });
+  const body = (req.body ?? {}) as { author?: string; body?: string; anchor?: ShareComment['anchor'] };
+  const comment = shareStore.addComment(token, { author: body.author, body: body.body ?? '', anchor: body.anchor });
+  if (!comment) return reply.code(400).send({ error: '批注内容为空' });
+  return comment;
+});
+
+app.get('/api/share/:token/comments', async (req) => {
+  const { token } = req.params as { token: string };
+  return shareStore.listComments(token);
+});
+
+/** 分享页入口：/s/<token> 交给前端只读视图（history 路由由前端处理） */
+app.get('/s/:token', async (_req, reply) => {
+  const indexFile = path.join(webDist, 'index.html');
+  if (!fs.existsSync(indexFile)) return reply.code(404).send({ error: '前端未构建' });
+  return reply.type('text/html').send(fs.readFileSync(indexFile));
 });
 
 /* --------------------------------- 定位锚点 -------------------------------- */
