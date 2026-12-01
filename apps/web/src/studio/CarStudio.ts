@@ -9,6 +9,14 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { USDZLoader } from 'three/addons/loaders/USDZLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  constrainToProbePlane,
+  intersectRayPlane,
+  pickProbeByScreen,
+  worldToNormalized,
+  type ScreenMarker,
+  type Vec3,
+} from './probeMath';
 import type { Anchor, Decal, DesignDoc, Paint, SurfaceId, VehicleSpec, Wrap } from '@tokusya/shared';
 import { SURFACE_LABELS } from '@tokusya/shared';
 
@@ -48,7 +56,7 @@ export class CarStudio {
   private probeDrag: {
     key: string;
     dir: THREE.Vector3;
-    plane: THREE.Plane;
+    planeNormal: THREE.Vector3;
     anchor: THREE.Vector3;
   } | null = null;
 
@@ -700,37 +708,30 @@ export class CarStudio {
       (event: PointerEvent) => {
         if (!this.probeRoot.children.length) return;
         const rect = el.getBoundingClientRect();
-        // 屏幕距离命中：标记很小，用投影距离比射线更稳、热区也更大
-        let picked: { key: string; dir: THREE.Vector3; position: THREE.Vector3 } | null = null;
-        let bestDistance = 20;
+        const markers: ScreenMarker[] = [];
         const seen = new Set<string>();
         for (const child of this.probeRoot.children) {
           const key = child.userData.probeKey as string | undefined;
           if (!key || seen.has(key)) continue;
           seen.add(key);
           const projected = child.position.clone().project(this.camera);
-          const sx = rect.left + ((projected.x + 1) / 2) * rect.width;
-          const sy = rect.top + ((1 - projected.y) / 2) * rect.height;
-          const distance = Math.hypot(event.clientX - sx, event.clientY - sy);
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            picked = {
-              key,
-              dir: (child.userData.probeDir as THREE.Vector3) ?? new THREE.Vector3(0, -1, 0),
-              position: child.position.clone(),
-            };
-          }
+          markers.push({
+            key,
+            x: rect.left + ((projected.x + 1) / 2) * rect.width,
+            y: rect.top + ((1 - projected.y) / 2) * rect.height,
+          });
         }
+
+        const pickedKey = pickProbeByScreen(markers, { x: event.clientX, y: event.clientY }, 20);
+        if (!pickedKey) return;
+        const picked = this.probeRoot.children.find(
+          (child) => child.userData.probeKey === pickedKey && child.userData.probeDir,
+        );
         if (!picked) return;
-        // 拖动平面取“面向屏幕”的平面，再把结果投影回探针所在平面，
-        // 避免平面与视线接近平行时位移被放大
+
+        const dir = (picked.userData.probeDir as THREE.Vector3).clone();
         const viewDir = this.camera.getWorldDirection(new THREE.Vector3());
-        this.probeDrag = {
-          key: picked.key,
-          dir: picked.dir.clone(),
-          plane: new THREE.Plane().setFromNormalAndCoplanarPoint(viewDir, picked.position),
-          anchor: picked.position.clone(),
-        };
+        this.probeDrag = { key: pickedKey, dir, planeNormal: viewDir, anchor: picked.position.clone() };
         this.controls.enabled = false;
         // 阻止 OrbitControls 抢事件（捕获阶段先于其冒泡监听）
         event.stopPropagation();
@@ -748,15 +749,22 @@ export class CarStudio {
       );
       const raycaster = new THREE.Raycaster();
       raycaster.setFromCamera(ndc, this.camera);
-      const point = new THREE.Vector3();
-      if (!raycaster.ray.intersectPlane(this.probeDrag.plane, point)) return;
 
-      // 去掉沿法线方向的偏移，保证探针始终停留在原平面内
-      const offset = point.clone().sub(this.probeDrag.anchor);
-      offset.addScaledVector(this.probeDrag.dir, -offset.dot(this.probeDrag.dir));
-      const constrained = this.probeDrag.anchor.clone().add(offset);
-      const origin = this.worldToProbe(constrained);
-      this.onProbeDrag?.(this.probeDrag.key, origin);
+      const drag = this.probeDrag;
+      const hitPoint = intersectRayPlane(
+        [raycaster.ray.origin.x, raycaster.ray.origin.y, raycaster.ray.origin.z],
+        [raycaster.ray.direction.x, raycaster.ray.direction.y, raycaster.ray.direction.z],
+        [drag.anchor.x, drag.anchor.y, drag.anchor.z],
+        [drag.planeNormal.x, drag.planeNormal.y, drag.planeNormal.z],
+      );
+      if (!hitPoint) return;
+
+      const constrained = constrainToProbePlane(
+        hitPoint,
+        [drag.anchor.x, drag.anchor.y, drag.anchor.z],
+        [drag.dir.x, drag.dir.y, drag.dir.z],
+      );
+      this.onProbeDrag?.(drag.key, this.worldToProbe(constrained));
     });
 
     window.addEventListener('pointerup', () => {
@@ -767,17 +775,18 @@ export class CarStudio {
   }
 
   /** 世界坐标 → 包围盒归一化坐标 */
-  private worldToProbe(point: THREE.Vector3): [number, number, number] {
+  private worldToProbe(point: THREE.Vector3 | Vec3): [number, number, number] {
     const box = this.bodyBox.isEmpty()
       ? new THREE.Box3(new THREE.Vector3(-2.4, 0, -2.4), new THREE.Vector3(2.4, 1.6, 2.4))
       : this.bodyBox;
     const size = box.getSize(new THREE.Vector3());
-    const clamp = (value: number) => Math.min(2.2, Math.max(-1.2, value));
-    return [
-      clamp((point.x - box.min.x) / (size.x || 1)),
-      clamp((point.y - box.min.y) / (size.y || 1)),
-      clamp((point.z - box.min.z) / (size.z || 1)),
-    ];
+    const p: Vec3 = Array.isArray(point) ? point : [point.x, point.y, point.z];
+    return worldToNormalized(
+      p,
+      [box.min.x, box.min.y, box.min.z],
+      [size.x, size.y, size.z],
+      [-1.2, 2.2],
+    );
   }
 
   /* -------------------------------- 探针调试 ------------------------------- */

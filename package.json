@@ -14,7 +14,8 @@
     "build": "npm run build -w @tokusya/web",
     "build:api": "npm run build -w @tokusya/api",
     "start": "npm run start -w @tokusya/api",
-    "typecheck": "tsc -p packages/shared --noEmit && tsc -p apps/api --noEmit && tsc -p apps/web --noEmit"
+    "typecheck": "tsc -p packages/shared --noEmit && tsc -p apps/api --noEmit && tsc -p apps/web --noEmit",
+    "test": "npm test -w @tokusya/web"
   },
   "engines": {
     "node": ">=20"
