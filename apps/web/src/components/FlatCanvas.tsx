@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   SURFACE_LABELS,
   getVehicle,
+  type CutPath,
   type Decal,
   type DesignDoc,
   type PaintLayer,
@@ -28,7 +29,9 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
 export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, onError }: Props) {
   const [surface, setSurface] = useState<SurfaceId>(design.decals[0]?.surface ?? 'hood');
   const [showGrid, setShowGrid] = useState(true);
-  const [mode, setMode] = useState<'select' | 'brush' | 'eraser'>('select');
+  const [mode, setMode] = useState<'select' | 'brush' | 'eraser' | 'cut'>('select');
+  const [cutDraft, setCutDraft] = useState<Array<[number, number]> | null>(null);
+  const cutDraftRef = useRef<Array<[number, number]> | null>(null);
   const [color, setColor] = useState('#ff4fa3');
   const [brushSize, setBrushSize] = useState(0.02);
   const [brushOpacity, setBrushOpacity] = useState(1);
@@ -51,6 +54,7 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
   );
 
   const paintLayers = design.paintLayers ?? [];
+  const cutPaths = (design.cutPaths ?? []).filter((c) => c.surface === surface);
   const layer: PaintLayer | undefined = paintLayers.find((l) => l.surface === surface);
   const strokes = layer?.strokes ?? [];
 
@@ -142,6 +146,18 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
 
   const startPaint = (event: React.PointerEvent) => {
     if (mode === 'select') return;
+    if (mode === 'cut') {
+      event.stopPropagation();
+      try {
+        (event.currentTarget as HTMLCanvasElement).setPointerCapture(event.pointerId);
+      } catch {
+        /* 合成事件忽略 */
+      }
+      const point = normPoint(event);
+      cutDraftRef.current = [point];
+      setCutDraft([point]);
+      return;
+    }
     event.stopPropagation();
     try {
       (event.currentTarget as HTMLCanvasElement).setPointerCapture(event.pointerId);
@@ -154,6 +170,14 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
   };
 
   const movePaint = (event: React.PointerEvent) => {
+    if (mode === 'cut') {
+      const draft = cutDraftRef.current;
+      if (!draft) return;
+      const next: Array<[number, number]> = [...draft, normPoint(event)];
+      cutDraftRef.current = next;
+      setCutDraft(next);
+      return;
+    }
     const points = drawing.current;
     if (!points) return;
     const point = normPoint(event);
@@ -163,6 +187,22 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
   };
 
   const endPaint = () => {
+    if (mode === 'cut') {
+      const draft = cutDraftRef.current;
+      cutDraftRef.current = null;
+      setCutDraft(null);
+      if (!draft || draft.length < 2) return;
+      const path: CutPath = {
+        id: `cut_${Math.random().toString(36).slice(2, 10)}`,
+        surface,
+        label: '',
+        closed: false,
+        points: draft,
+        color: '#e5322d',
+      };
+      onPatch({ cutPaths: [...(design.cutPaths ?? []), path] });
+      return;
+    }
     const points = drawing.current;
     drawing.current = null;
     if (!points || !points.length) return;
@@ -324,6 +364,9 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
           <button className={mode === 'eraser' ? 'active' : ''} onClick={() => setMode('eraser')}>
             ⌫ 橡皮
           </button>
+          <button className={mode === 'cut' ? 'active' : ''} onClick={() => setMode('cut')}>
+            ✂ 刀线
+          </button>
           <input type="color" value={color} onChange={(e) => setColor(e.target.value)} title="颜色" />
           <label>
             粗细
@@ -357,6 +400,17 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
           </button>
           <button onClick={clearStrokes} disabled={!strokes.length}>
             清空
+          </button>
+          <button
+            onClick={() => {
+              const remaining = (design.cutPaths ?? []).filter((c) => c.surface !== surface);
+              const last = cutPaths[cutPaths.length - 1];
+              if (!last) return;
+              onPatch({ cutPaths: [...remaining, ...cutPaths.filter((c) => c.id !== last.id)] });
+            }}
+            disabled={!cutPaths.length}
+          >
+            撤销刀线
           </button>
         </div>
 
@@ -426,6 +480,30 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
                   )}
                 </div>
               ))}
+              <svg className="flat-cut-layer" viewBox={`0 0 ${widthMm} ${heightMm}`} preserveAspectRatio="none">
+                {cutPaths.map((path) => (
+                  <polyline
+                    key={path.id}
+                    points={path.points.map(([x, y]) => `${(x * widthMm).toFixed(1)},${(y * heightMm).toFixed(1)}`).join(' ')}
+                    fill="none"
+                    stroke={path.color}
+                    strokeWidth={2}
+                    strokeDasharray="8 6"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                {cutDraft && cutDraft.length > 1 && (
+                  <polyline
+                    points={cutDraft.map(([x, y]) => `${(x * widthMm).toFixed(1)},${(y * heightMm).toFixed(1)}`).join(' ')}
+                    fill="none"
+                    stroke="#e5322d"
+                    strokeWidth={2}
+                    strokeDasharray="8 6"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+              </svg>
+
               <canvas
                 ref={canvasRef}
                 className="flat-paint"
@@ -442,7 +520,7 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
           </div>
 
       <div className="flat-hint">
-            选择模式：拖动移动 · 滚轮缩放 · 手柄等比 · Delete 删除　｜　画笔模式：直接按住涂抹，笔画随设计稿保存
+            选择：拖动/滚轮缩放/手柄等比　｜　画笔：按住涂抹　｜　刀线：拖出折线（施工按线裁切），红虚线会印到 1:1 分块页
           </div>
         </div>
 

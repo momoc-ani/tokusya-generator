@@ -457,6 +457,21 @@ function paintLayerMarkup(design: DesignDoc, surface: SurfaceId, contentW: numbe
     <g mask="url(#${maskId})" opacity="${layer.opacity}">${brushPaths}</g>`;
 }
 
+/** 刀线层：红虚线输出到 1:1 分块页，施工沿虚线裁切/开孔 */
+function cutMarkup(design: DesignDoc, surface: SurfaceId, contentW: number, contentH: number): string {
+  const paths = (design.cutPaths ?? []).filter((c) => c.surface === surface);
+  if (!paths.length) return '';
+  const shapes = paths
+    .map((path) => {
+      const points = path.points.map(([x, y]) => `${(x * contentW).toFixed(2)},${(y * contentH).toFixed(2)}`).join(' ');
+      return path.closed
+        ? `<polygon points="${points}" fill="none" stroke="${path.color}" stroke-width="1.1" stroke-dasharray="7 5"/>`
+        : `<polyline points="${points}" fill="none" stroke="${path.color}" stroke-width="1.1" stroke-dasharray="7 5"/>`;
+    })
+    .join('');
+  return `<g opacity="0.95">${shapes}</g>`;
+}
+
 function markerCross(x: number, y: number, arm: number, color = '#111318') {
   return `<g>
     <circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${arm * 0.55}" fill="none" stroke="${color}" stroke-width="0.35"/>
@@ -583,6 +598,7 @@ async function renderTileSvg(
           <rect x="0" y="0" width="${realW}" height="${realH}" fill="${design.paint.color}"/>
           ${paintLayerMarkup(design, surface, contentW, contentH)}
           ${decalMarkup.join('\n')}
+          ${cutMarkup(design, surface, contentW, contentH)}
           ${anchorMarkup}
         </g>
       </g>
@@ -593,6 +609,9 @@ async function renderTileSvg(
       ${tile.x0 + tile.width < realW - 0.5 ? seam(artX + tile.width, 'right') : ''}
       ${ruler}
 
+      <text x="${TILE_MARGIN}" y="${meta.paperH - 9}" font-size="3" fill="#c0392b">
+        红虚线 = 刀线（沿虚线裁切/开孔）；十字 = 对位标记；蓝色为定位锚点
+      </text>
       <text x="${TILE_MARGIN}" y="${meta.paperH - 6}" font-size="3.2" fill="#4a5058">
         ${esc(design.name)}　拼版 ${tile.row + 1}-${tile.col + 1} / ${meta.rows}×${meta.cols}　${meta.code}
       </text>

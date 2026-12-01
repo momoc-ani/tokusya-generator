@@ -218,6 +218,17 @@ export const paintLayerSchema = z.object({
 });
 export type PaintLayer = z.infer<typeof paintLayerSchema>;
 
+/** 刀线：面内折线（0..1，y 向下），施工时按线裁切/开孔 */
+export const cutPathSchema = z.object({
+  id: z.string(),
+  surface: surfaceIdSchema,
+  label: z.string().default(''),
+  closed: z.boolean().default(false),
+  points: z.array(z.tuple([z.number(), z.number()])).min(2),
+  color: z.string().default('#e5322d'),
+});
+export type CutPath = z.infer<typeof cutPathSchema>;
+
 export const designInputSchema = z.object({
   name: z.string().min(1).max(60),
   vehicleId: z.string(),
@@ -235,6 +246,8 @@ export const designInputSchema = z.object({
   surfaceCurvature: z.record(z.number().min(0).max(20)).default({}),
   /** 面内绘制层（P1：每面一层） */
   paintLayers: z.array(paintLayerSchema).default([]),
+  /** 刀线（裁切/开孔路径） */
+  cutPaths: z.array(cutPathSchema).default([]),
 });
 
 export const designSchema = designInputSchema.extend({
