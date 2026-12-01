@@ -347,6 +347,7 @@ export default function App() {
       {modal === 'flat' && (
         <FlatCanvas
           design={design}
+          vehicle={vehicle}
           selectedDecal={selectedDecal}
           onSelect={setSelectedDecal}
           onPatch={patch}

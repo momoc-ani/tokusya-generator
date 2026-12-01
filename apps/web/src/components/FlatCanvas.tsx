@@ -3,6 +3,7 @@ import {
   SURFACE_LABELS,
   defaultAnchorsForSurface,
   getVehicle,
+  listVehiclePanels,
   type Anchor,
   type CutPath,
   type Decal,
@@ -10,10 +11,12 @@ import {
   type PaintLayer,
   type Stroke,
   type SurfaceId,
+  type VehicleSpec,
 } from '@tokusya/shared';
 
 interface Props {
   design: DesignDoc;
+  vehicle: VehicleSpec;
   selectedDecal: string | null;
   onSelect: (id: string | null) => void;
   onPatch: (patch: Partial<DesignDoc>) => void;
@@ -28,7 +31,7 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
  * 2D 三视图画布：把每个语义面摊平，按真实比例排版。
  * 与 3D 共用 surface + u/v + width/height + rotation，改哪边都同步。
  */
-export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, onError }: Props) {
+export function FlatCanvas({ design, vehicle, selectedDecal, onSelect, onPatch, onClose, onError }: Props) {
   const [surface, setSurface] = useState<SurfaceId>(design.decals[0]?.surface ?? 'hood');
   const [showGrid, setShowGrid] = useState(true);
   const [mode, setMode] = useState<'select' | 'brush' | 'eraser' | 'cut'>('select');
@@ -41,7 +44,6 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
   const drawing = useRef<Array<[number, number]> | null>(null);
   const [redoStack, setRedoStack] = useState<Stroke[]>([]);
   const hostRef = useRef<HTMLDivElement>(null);
-  const vehicle = getVehicle(design.vehicleId);
   const spec = vehicle.surfaces[surface];
   const widthMm = spec.extent[0] * 1000;
   const heightMm = spec.extent[1] * 1000;
@@ -57,6 +59,7 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
 
   const paintLayers = design.paintLayers ?? [];
   const cutPaths = (design.cutPaths ?? []).filter((c) => c.surface === surface);
+  const panels = listVehiclePanels(vehicle).filter((panel) => panel.surface === surface);
   const layer: PaintLayer | undefined = paintLayers.find((l) => l.surface === surface);
   const strokes = layer?.strokes ?? [];
 
@@ -480,6 +483,36 @@ export function FlatCanvas({ design, selectedDecal, onSelect, onPatch, onClose, 
             >
               {wrapStyle && <div className="flat-wrap-pattern" style={wrapStyle} />}
               {showGrid && <div className="flat-grid" />}
+
+              {mode === 'select' &&
+                panels.map((panel) => {
+                  const [u0, u1] = panel.uRange;
+                  const [v0, v1] = panel.vRange;
+                  return (
+                    <div
+                      key={panel.id}
+                      className="flat-panel"
+                      style={{
+                        left: `${Math.min(u0, u1) * 100}%`,
+                        top: `${Math.min(v0, v1) * 100}%`,
+                        width: `${Math.abs(u1 - u0) * 100}%`,
+                        height: `${Math.abs(v1 - v0) * 100}%`,
+                      }}
+                    >
+                      <span>
+                        {panel.name}
+                        {panel.sizeMm ? ` · ${panel.sizeMm.widthMm}×${panel.sizeMm.heightMm}mm` : ''}
+                      </span>
+                      {panel.referencePoints.map((point) => (
+                        <i
+                          key={point.label}
+                          style={{ left: `${point.u * 100}%`, top: `${point.v * 100}%` }}
+                          title={point.label}
+                        />
+                      ))}
+                    </div>
+                  );
+                })}
 
               {anchors.map((anchor) => (
                 <div

@@ -14,6 +14,7 @@ import {
 } from '@tokusya/shared';
 import { listMedia, listProviders, newId } from '../store';
 import { listAllVehicles, resolveVehicle } from '../vehicles';
+import { listVehiclePanels, panelPlacement } from '@tokusya/shared';
 import { calibrateVehicle } from '../calibration/calibrate';
 import { resolveModelPath, saveVehicleDraft } from '../calibration/drafts';
 import { generateWithProvider } from '../media/adapters';
@@ -183,6 +184,7 @@ export const TOOL_DEFINITIONS = [
         additionalProperties: false,
         properties: {
           surface: { type: 'string', enum: getAllSurfaces() },
+          panel: { type: 'string', description: '板件 id（如 front-door-l）；给出时按板件中心自动换算 u/v 与尺寸' },
           media_id: { type: 'string', description: '素材库里的素材 id' },
           pattern: { type: 'string', description: '内置图案名或 id，例如 sakura / 樱花乱舞' },
           u: { type: 'number', description: '面内水平锚点，-0.5 左，0 居中，0.5 右' },
@@ -194,7 +196,7 @@ export const TOOL_DEFINITIONS = [
           blend: { type: 'string', enum: ['normal', 'multiply', 'add'] },
           mirror: { type: 'boolean', description: '左右对称面同时贴一张镜像贴花' },
         },
-        required: ['surface'],
+        required: [],
       },
     },
   },
@@ -398,7 +400,18 @@ export async function executeTool(
 
   switch (name) {
     case 'add_decal': {
-      const surface = surfaceIdSchema.safeParse(args.surface);
+      // 支持按板件贴：由板件资料换算面内坐标，AI 只说「左前门」即可
+      let surface = surfaceIdSchema.safeParse(args.surface);
+      let placement: ReturnType<typeof panelPlacement> | undefined;
+      if (str('panel')) {
+        const vehicle = resolveVehicle(editor.doc.vehicleId);
+        const target = listVehiclePanels(vehicle).find((item) => item.id === str('panel'));
+        if (!target) {
+          return { ok: false, summary: `该车型没有板件 ${str('panel')}` };
+        }
+        placement = panelPlacement(target);
+        surface = surfaceIdSchema.safeParse(placement.surface);
+      }
       if (!surface.success) return { ok: false, summary: '未知贴合面' };
       let asset: MediaAsset | undefined;
       if (str('media_id')) asset = media.find((m) => m.id === args.media_id);
@@ -408,10 +421,10 @@ export async function executeTool(
         url: asset.url,
         name: asset.name,
         surface: surface.data,
-        u: num('u'),
-        v: num('v'),
-        width: num('width'),
-        height: num('height'),
+        u: num('u') ?? placement?.u,
+        v: num('v') ?? placement?.v,
+        width: num('width') ?? placement?.width,
+        height: num('height') ?? placement?.height,
         rotation: num('rotation'),
         opacity: num('opacity'),
         blend: str('blend') as Decal['blend'],

@@ -5,6 +5,7 @@ import {
   type DesignDoc,
   type PrintManifest,
   type PrintSheet,
+  type PanelSpec,
   type SurfaceId,
   type VehicleSpec,
   SURFACE_LABELS,
@@ -768,4 +769,226 @@ export async function exportTiledSheets(
 
 function persistTiledCode(_designId: string, _code: string) {
   /* 预留：把最近一次拼版码写回设计稿，便于溯源 */
+}
+
+/* ------------------------------ 板件级出图 ------------------------------ */
+
+export interface PanelSheet {
+  panelId: string;
+  name: string;
+  surface: SurfaceId;
+  /** 板件实测尺寸（毫米） */
+  widthMm: number;
+  heightMm: number;
+  /** 纸面比例，1 表示 1:1 */
+  scale: number;
+  bleedMm: number;
+  paperKey: string;
+  url: string;
+  code: string;
+}
+
+export interface PanelManifest {
+  code: string;
+  designId: string;
+  designName: string;
+  vehicleName: string;
+  paper: string;
+  panels: PanelSheet[];
+  warnings: string[];
+}
+
+function panelRealSize(design: DesignDoc, vehicle: VehicleSpec, panel: PanelSpec, surface: SurfaceId) {
+  const size = surfaceSize(design, vehicle, surface);
+  const [u0, u1] = panel.uRange;
+  const [v0, v1] = panel.vRange;
+  const estimatedW = Math.abs(u1 - u0) * size.widthMm;
+  const estimatedH = Math.abs(v1 - v0) * size.heightMm;
+  return {
+    widthMm: panel.sizeMm?.widthMm ?? estimatedW,
+    heightMm: panel.sizeMm?.heightMm ?? estimatedH,
+    surfaceWidthMm: size.widthMm,
+    surfaceHeightMm: size.heightMm,
+    estimated: !panel.sizeMm,
+  };
+}
+
+/** 板件优先 1:1：从 A0 往下挑第一张放得下的纸 */
+function pickPanelPaper(widthMm: number, heightMm: number): { w: number; h: number; key: string } {
+  for (const key of ['A0', 'A1', 'A2', 'A3']) {
+    const sheet = PAPER_MM[`${key}-landscape`];
+    const usableW = sheet.w - MARGIN * 2;
+    const usableH = sheet.h - MARGIN * 2 - HEADER - FOOTER;
+    if (usableW >= widthMm && usableH >= heightMm) return { ...sheet, key };
+  }
+  const fallback = PAPER_MM['A3-landscape'];
+  return { ...fallback, key: 'A3' };
+}
+
+async function renderPanelSvg(
+  design: DesignDoc,
+  vehicle: VehicleSpec,
+  panel: PanelSpec,
+  code: string,
+): Promise<{ svg: string; sheet: Omit<PanelSheet, 'url'> }> {
+  const real = panelRealSize(design, vehicle, panel, panel.surface);
+  const bleed = design.print.bleedMm ?? 0;
+  const withBleedW = real.widthMm + bleed * 2;
+  const withBleedH = real.heightMm + bleed * 2;
+
+  const paper = pickPanelPaper(withBleedW, withBleedH);
+  const usableW = paper.w - MARGIN * 2;
+  const usableH = paper.h - MARGIN * 2 - HEADER - FOOTER;
+  const scale = Math.min(1, usableW / withBleedW, usableH / withBleedH);
+  const artW = withBleedW * scale;
+  const artH = withBleedH * scale;
+  const artX = (paper.w - artW) / 2;
+  const artY = MARGIN + HEADER + (paper.h - MARGIN * 2 - HEADER - FOOTER - artH) / 2;
+
+  const surfaceW = real.surfaceWidthMm;
+  const surfaceH = real.surfaceHeightMm;
+  const [u0, u1] = panel.uRange;
+  const [v0, v1] = panel.vRange;
+  const panelX = Math.min(u0, u1) * surfaceW;
+  const panelY = Math.min(v0, v1) * surfaceH;
+
+  const toPanel = (xMm: number, yMm: number): [number, number] => [
+    artX + (xMm - panelX + bleed) * scale,
+    artY + (yMm - panelY + bleed) * scale,
+  ];
+
+  const decals = (design.decals ?? []).filter((decal) => decal.visible && decal.surface === panel.surface);
+  const decalMarkup: string[] = [];
+  for (const decal of decals) {
+    const data = await embedImage(decal.url);
+    if (!data) continue;
+    const w = decal.width * surfaceW * scale;
+    const h = decal.height * surfaceH * scale;
+    const cxSurface = surfaceW / 2 + decal.u * surfaceW;
+    const cySurface = surfaceH / 2 - decal.v * surfaceH;
+    const [cx, cy] = toPanel(cxSurface, cySurface);
+    decalMarkup.push(
+      `<g transform="rotate(${(-decal.rotation).toFixed(2)} ${cx.toFixed(2)} ${cy.toFixed(2)})" opacity="${decal.opacity}">
+         <image x="${(cx - w / 2).toFixed(2)}" y="${(cy - h / 2).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}"
+           preserveAspectRatio="none" href="${data}" xlink:href="${data}"/>
+       </g>`,
+    );
+  }
+
+  const [ax0, ay0] = toPanel(panelX, panelY);
+  const [ax1, ay1] = toPanel(panelX + real.widthMm, panelY + real.heightMm);
+
+  const cornerLabels = ['P1', 'P2', 'P3', 'P4'];
+  const corners: Array<[number, number]> = [
+    [ax0, ay0],
+    [ax1, ay0],
+    [ax0, ay1],
+    [ax1, ay1],
+  ];
+  const cornerMarkup = corners
+    .map(([x, y], index) => {
+      const arm = 7;
+      return `<g>
+        <line x1="${(x - arm).toFixed(2)}" y1="${y.toFixed(2)}" x2="${(x + arm).toFixed(2)}" y2="${y.toFixed(2)}" stroke="#0b64d0" stroke-width="0.45"/>
+        <line x1="${x.toFixed(2)}" y1="${(y - arm).toFixed(2)}" x2="${x.toFixed(2)}" y2="${(y + arm).toFixed(2)}" stroke="#0b64d0" stroke-width="0.45"/>
+        <circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="2.2" fill="none" stroke="#0b64d0" stroke-width="0.35"/>
+        <text x="${(x + 4).toFixed(2)}" y="${(y - 4).toFixed(2)}" font-size="6" font-weight="700" fill="#0b64d0" font-family="${FONT}">${cornerLabels[index]}</text>
+      </g>`;
+    })
+    .join('');
+
+  const referenceMarkup = (panel.referencePoints ?? [])
+    .map((point) => {
+      const [x, y] = toPanel(Math.min(u0, u1) * surfaceW + Math.abs(point.u - Math.min(u0, u1)) * surfaceW, Math.min(v0, v1) * surfaceH + Math.abs(point.v - Math.min(v0, v1)) * surfaceH);
+      return `<g>
+        <circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="3" fill="none" stroke="#e5322d" stroke-width="0.4" stroke-dasharray="1.5 1.2"/>
+        <text x="${(x + 4).toFixed(2)}" y="${(y + 6).toFixed(2)}" font-size="4.6" fill="#e5322d" font-family="${FONT}">${esc(point.label)}</text>
+      </g>`;
+    })
+    .join('');
+
+  const clipId = `panel-clip-${panel.id}`;
+  const scaleLabel = scale >= 0.999 ? '1:1' : `1:${(1 / scale).toFixed(1)}`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+    width="${paper.w}mm" height="${paper.h}mm" viewBox="0 0 ${paper.w} ${paper.h}">
+    <defs>
+      <clipPath id="${clipId}"><rect x="${artX}" y="${artY}" width="${artW}" height="${artH}"/></clipPath>
+      <pattern id="grid-panel" width="10" height="10" patternUnits="userSpaceOnUse">
+        <path d="M10 0 L0 0 0 10" fill="none" stroke="#e6e8ec" stroke-width="0.2"/>
+      </pattern>
+    </defs>
+    <rect width="${paper.w}" height="${paper.h}" fill="#ffffff"/>
+    <g font-family="${FONT}">
+      <text x="${MARGIN}" y="${MARGIN + 8}" font-size="7" font-weight="700" fill="#111318">
+        ${esc(vehicle.name)} · ${esc(panel.name)} 板件出图
+      </text>
+      <text x="${MARGIN}" y="${MARGIN + 15}" font-size="3.6" fill="#4a5058">
+        设计稿：${esc(design.name)}　板件尺寸：${Math.round(real.widthMm)} × ${Math.round(real.heightMm)} mm（${real.estimated ? '按面推算' : '实测'}）　比例：${scaleLabel}　出血：${bleed}mm
+      </text>
+      <text x="${MARGIN}" y="${MARGIN + 20.5}" font-size="3.6" fill="#4a5058">
+        校验码：${code}　定位点：P1–P4（板件四角）+ 红色参考点　打印日期：${new Date().toLocaleDateString('zh-CN')}
+      </text>
+      <text x="${paper.w - MARGIN}" y="${MARGIN + 8}" font-size="3.4" fill="#c0392b" text-anchor="end">按 100% 打印</text>
+
+      <rect x="${artX}" y="${artY}" width="${artW}" height="${artH}" fill="url(#grid-panel)" stroke="#111318" stroke-width="0.5"/>
+      <g clip-path="url(#${clipId})">
+        <rect x="${artX}" y="${artY}" width="${artW}" height="${artH}" fill="${design.paint.color}"/>
+        ${decalMarkup.join('\n')}
+      </g>
+      <rect x="${artX}" y="${artY}" width="${artW}" height="${artH}" fill="none" stroke="#111318" stroke-width="0.45"/>
+      ${cornerMarkup}
+      ${referenceMarkup}
+
+      <text x="${MARGIN}" y="${paper.h - MARGIN - 3}" font-size="3.1" fill="#4a5058">
+        ${decals.length} 张贴花落在本板件　${design.paintLayers?.some((l) => l.surface === panel.surface && l.strokes.length) ? '含绘制层' : ''}
+      </text>
+      <text x="${MARGIN}" y="${paper.h - MARGIN}" font-size="2.9" fill="#6b7280">
+        施工：先按 P1–P4 与红色参考点对准实车，再从板件中心向边缘赶平；跨缝元素在本件边缘留出血。
+      </text>
+    </g>
+  </svg>`;
+
+  return {
+    svg,
+    sheet: {
+      panelId: panel.id,
+      name: panel.name,
+      surface: panel.surface,
+      widthMm: Math.round(real.widthMm),
+      heightMm: Math.round(real.heightMm),
+      scale: Number(scale.toFixed(4)),
+      bleedMm: bleed,
+      paperKey: `${paper.key} 横向`,
+      code: `${code}-${panel.id.toUpperCase()}`,
+    },
+  };
+}
+
+export async function exportPanelSheets(design: DesignDoc, vehicle: VehicleSpec): Promise<PanelManifest> {
+  fs.mkdirSync(PRINT_DIR, { recursive: true });
+  const code = `TKP-${newId('').slice(0, 8).toUpperCase()}`;
+  const paper = paperSize(design);
+  const panels = vehicle.panels ?? [];
+  const warnings: string[] = [];
+
+  if (!panels.length) warnings.push('该车型还没有板件资料，请先在车型库补齐车门/翼子板尺寸。');
+
+  const sheets: PanelSheet[] = [];
+  for (const panel of panels) {
+    const { svg, sheet } = await renderPanelSvg(design, vehicle, panel, code);
+    const fileName = `${code}-${panel.id}.svg`;
+    fs.writeFileSync(path.join(PRINT_DIR, fileName), svg, 'utf8');
+    sheets.push({ ...sheet, url: `/prints/${fileName}` });
+  }
+
+  return {
+    code,
+    designId: design.id,
+    designName: design.name,
+    vehicleName: vehicle.name,
+    paper: sheets.length ? `${sheets[0].paperKey}` : 'A3',
+    panels: sheets,
+    warnings,
+  };
 }

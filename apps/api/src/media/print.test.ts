@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { DesignDoc, VehicleSpec } from '@tokusya/shared';
+import { panelPlacement, type DesignDoc, type VehicleSpec } from '@tokusya/shared';
 
 // 必须在导入 print 之前指向临时数据目录，避免污染项目 data/
 process.env.TOKUSYA_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tokusya-print-test-'));
@@ -60,6 +60,20 @@ beforeAll(async () => {
       rear: { normal: [0, 0, -1], extent: [1.57, 0.42], probe: { origin: [0.5, 0.46, -0.5], dir: [0, 0, 1] } },
     },
     views: { front: [0, 0.14, 1], side: [1, 0.1, 0], top: [0, 1, 0.0001], rear: [0, 0.14, -1] },
+    panels: [
+      {
+        id: 'front-door-l',
+        name: '左前门',
+        surface: 'left',
+        uRange: [0.03, 0.41],
+        vRange: [0.14, 0.86],
+        sizeMm: { widthMm: 980, heightMm: 620 },
+        referencePoints: [
+          { label: '上后角', u: 0.03, v: 0.14 },
+          { label: '把手孔', u: 0.24, v: 0.42 },
+        ],
+      },
+    ],
   } as VehicleSpec;
 });
 
@@ -131,5 +145,48 @@ describe('面尺寸与设备补偿', () => {
     expect(sheet.deviceScale).toBe(1.1);
     expect(sheet.tiles.length).toBeGreaterThan(0);
     expect(fs.existsSync(path.join(process.env.TOKUSYA_DATA_DIR!, 'prints')));
+  });
+});
+
+describe('板件（车门）出图', () => {
+  it('板件范围换算成贴花参数：中心与尺寸', () => {
+    const panel = vehicle.panels![0];
+    const placement = panelPlacement(panel);
+
+    expect(placement.surface).toBe('left');
+    expect(placement.u).toBeCloseTo(-0.28, 6); // (0.03+0.41)/2 - 0.5
+    expect(placement.v).toBeCloseTo(0, 6); // 0.5 - (0.14+0.86)/2
+    expect(placement.width).toBeCloseTo(0.38, 6);
+    expect(placement.height).toBeCloseTo(0.72, 6);
+  });
+
+  it('按实测板件尺寸出 1:1，且带 P1–P4 与参考点', async () => {
+    const design = baseDesign({ decals: [] });
+    design.decals = [
+      {
+        id: 'd1', name: '角色', url: '/files/builtin/sakura.svg', surface: 'left',
+        u: -0.28, v: 0, width: 0.3, height: 0.6, rotation: 0, opacity: 1,
+        blend: 'normal', flipX: false, visible: true,
+      },
+    ];
+
+    const manifest = await mod.exportPanelSheets(design, vehicle);
+    const sheet = manifest.panels[0];
+
+    expect(sheet.panelId).toBe('front-door-l');
+    expect(sheet.widthMm).toBe(980); // 实测值优先，不按面推算
+    expect(sheet.heightMm).toBe(620);
+    expect(sheet.scale).toBe(1); // A0 放得下就 1:1
+    expect(sheet.paperKey).toContain('A0');
+
+    const svg = fs.readFileSync(
+      path.join(process.env.TOKUSYA_DATA_DIR!, 'prints', path.basename(sheet.url)),
+      'utf8',
+    );
+    expect(svg).toContain('P1');
+    expect(svg).toContain('P4');
+    expect(svg).toContain('上后角');
+    expect(svg).toContain('把手孔');
+    expect(svg).toContain(`${sheet.widthMm} × ${sheet.heightMm} mm（实测）`);
   });
 });

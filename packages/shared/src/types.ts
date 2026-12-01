@@ -30,6 +30,34 @@ export interface SurfaceSpec {
   mirrorable?: boolean;
 }
 
+/** 板件：语义面之下的真实钣金件（车门/翼子板/保险杠…），承载实测尺寸与施工定位点 */
+export const panelSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  surface: surfaceIdSchema,
+  /** 面内范围（0..1，左上原点，y 向下） */
+  uRange: z.tuple([z.number(), z.number()]),
+  vRange: z.tuple([z.number(), z.number()]),
+  /** 实测尺寸（毫米）；缺省按面尺寸 × 范围推算 */
+  sizeMm: z.object({ widthMm: z.number().min(20), heightMm: z.number().min(20) }).optional(),
+  /** 施工定位点：门角、把手孔等可复找位置（面内归一化） */
+  referencePoints: z.array(z.object({ label: z.string(), u: z.number(), v: z.number() })).default([]),
+});
+export type PanelSpec = z.infer<typeof panelSchema>;
+
+/** 板件中心与尺寸换算成贴花参数（u/v 以面中心为原点，v 向上为正） */
+export function panelPlacement(panel: PanelSpec) {
+  const [u0, u1] = panel.uRange;
+  const [v0, v1] = panel.vRange;
+  return {
+    surface: panel.surface,
+    u: (u0 + u1) / 2 - 0.5,
+    v: 0.5 - (v0 + v1) / 2,
+    width: Math.abs(u1 - u0),
+    height: Math.abs(v1 - v0),
+  };
+}
+
 export interface VehicleSpec {
   id: string;
   name: string;
@@ -63,6 +91,8 @@ export interface VehicleSpec {
   demoOnly?: boolean;
   note?: string;
   surfaces: Record<SurfaceId, SurfaceSpec>;
+  /** 板件资料（可选）：车门等真实钣金件，带实测尺寸与定位点 */
+  panels?: PanelSpec[];
   /** 三视图取景参数：相机方向单位向量 */
   views: {
     front: [number, number, number];
@@ -246,6 +276,8 @@ export const designInputSchema = z.object({
   surfaceCurvature: z.record(z.number().min(0).max(20)).default({}),
   /** 面内绘制层（P1：每面一层） */
   paintLayers: z.array(paintLayerSchema).default([]),
+  /** 客户参考图（建稿依据，不参与打印） */
+  referenceImageUrl: z.string().optional(),
   /** 刀线（裁切/开孔路径） */
   cutPaths: z.array(cutPathSchema).default([]),
 });

@@ -81,6 +81,24 @@ export const api = {
   printPreview: (id: string) =>
     request<{ print: DesignDoc['print']; preview: unknown[]; anchors: Anchor[] }>(`/api/designs/${id}/print`),
   printSheets: (id: string) => request<PrintManifest>(`/api/designs/${id}/print/sheets`, { method: 'POST' }),
+  printPanels: (id: string) =>
+    request<{
+      code: string;
+      vehicleName: string;
+      warnings: string[];
+      panels: Array<{
+        panelId: string;
+        name: string;
+        surface: string;
+        widthMm: number;
+        heightMm: number;
+        scale: number;
+        bleedMm: number;
+        paperKey: string;
+        url: string;
+        code: string;
+      }>;
+    }>(`/api/designs/${id}/print/panels`, { method: 'POST' }),
   printTiles: (id: string, paper = 'A1') =>
     request<{
       code: string;

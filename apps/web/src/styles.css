@@ -2137,3 +2137,35 @@ select.vehicle {
   font-size: 11px;
   color: var(--text-3);
 }
+
+/* ------------------------------ 板件轮廓 ------------------------------ */
+
+.flat-panel {
+  position: absolute;
+  border: 1px dashed rgba(11, 100, 208, 0.75);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.flat-panel span {
+  position: absolute;
+  left: 2px;
+  top: -16px;
+  font-size: 10px;
+  color: #0b64d0;
+  background: rgba(255, 255, 255, 0.75);
+  padding: 0 4px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.flat-panel i {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: #e5322d;
+  opacity: 0.85;
+}

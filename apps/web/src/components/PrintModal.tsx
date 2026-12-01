@@ -33,6 +33,7 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
   const [tiled, setTiled] = useState<Awaited<ReturnType<typeof api.printTiles>> | null>(null);
   const [tilePaper, setTilePaper] = useState<'A3' | 'A2' | 'A1' | 'A0'>('A1');
   const [baking, setBaking] = useState('');
+  const [panels, setPanels] = useState<Awaited<ReturnType<typeof api.printPanels>> | null>(null);
   const [bakes, setBakes] = useState<Array<{ surface: string; url: string; pxW: number; pxH: number }>>([]);
   const [busy, setBusy] = useState(false);
   const [measured, setMeasured] = useState<Record<string, string>>({});
@@ -146,6 +147,17 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
     }
   };
 
+  const exportPanels = async () => {
+    setBusy(true);
+    try {
+      setPanels(await api.printPanels(design.id));
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const verify = async (sheet: PrintSheet) => {
     const value = Number(measured[sheet.surface]);
     if (!value) {
@@ -191,6 +203,9 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
           </select>
           <button className="ghost-btn" onClick={() => void exportTiles()} disabled={busy}>
             1:1 分块
+          </button>
+          <button className="ghost-btn" onClick={() => void exportPanels()} disabled={busy}>
+            板件出图
           </button>
           <button className="ghost-btn" onClick={() => void bakeAll()} disabled={!!baking}>
             {baking ? `烘焙 ${baking}…` : '烘焙整版图'}
@@ -357,6 +372,36 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
           ))}
 
           {result && <div className="notice" style={{ borderColor: 'var(--cyan)', color: '#bfefff' }}>{result}</div>}
+
+          {panels && (
+            <div style={{ marginTop: 16 }}>
+              <div className="section-title">
+                板件出图 <b>{panels.code}</b>
+              </div>
+              <div className="notice">
+                按真实钣金件出图，含 P1–P4 板件四角与红色参考点（门角/把手孔），能 1:1 时自动选大纸。施工先对位再赶平。
+              </div>
+              {panels.warnings.map((warning) => (
+                <div key={warning} className="notice">
+                  {warning}
+                </div>
+              ))}
+              {panels.panels.map((sheet) => (
+                <div key={sheet.code} className="tile-block">
+                  <div className="tile-head">
+                    <b>{sheet.name}</b>
+                    <span>
+                      {sheet.widthMm} × {sheet.heightMm} mm · {sheet.paperKey} ·{' '}
+                      {sheet.scale >= 0.999 ? '1:1' : `1:${(1 / sheet.scale).toFixed(1)}`} · 出血 {sheet.bleedMm}mm
+                    </span>
+                    <a className="text-btn" href={sheet.url} target="_blank" rel="noreferrer">
+                      打开
+                    </a>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {bakes.length > 0 && (
             <div style={{ marginTop: 16 }}>

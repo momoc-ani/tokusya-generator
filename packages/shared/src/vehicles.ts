@@ -1,4 +1,4 @@
-import type { Anchor, SurfaceId, VehicleSpec } from './types';
+import type { Anchor, PanelSpec, SurfaceId, VehicleSpec } from './types';
 
 /**
  * 车系注册表。
@@ -65,6 +65,46 @@ export const VEHICLES: VehicleSpec[] = [
         probe: { origin: [0.5, 0.48, -0.7], dir: [0, 0, 1] },
       },
     },
+    panels: [
+      {
+        id: 'front-door-l',
+        name: '左前门',
+        surface: 'left',
+        uRange: [0.03, 0.41],
+        vRange: [0.14, 0.86],
+        sizeMm: { widthMm: 980, heightMm: 620 },
+        referencePoints: [
+          { label: '上后角', u: 0.03, v: 0.14 },
+          { label: '下前角', u: 0.41, v: 0.86 },
+          { label: '把手孔', u: 0.24, v: 0.42 },
+        ],
+      },
+      {
+        id: 'rear-door-l',
+        name: '左后门',
+        surface: 'left',
+        uRange: [0.44, 0.74],
+        vRange: [0.14, 0.86],
+        sizeMm: { widthMm: 900, heightMm: 600 },
+        referencePoints: [
+          { label: '上前角', u: 0.44, v: 0.14 },
+          { label: '下后角', u: 0.74, v: 0.86 },
+        ],
+      },
+      {
+        id: 'front-door-r',
+        name: '右前门',
+        surface: 'right',
+        uRange: [0.59, 0.97],
+        vRange: [0.14, 0.86],
+        sizeMm: { widthMm: 980, heightMm: 620 },
+        referencePoints: [
+          { label: '上后角', u: 0.97, v: 0.14 },
+          { label: '下前角', u: 0.59, v: 0.86 },
+        ],
+      },
+    ],
+
     views: {
       front: [0, 0.14, 1],
       side: [1, 0.1, 0],
@@ -183,6 +223,11 @@ export const DEFAULT_VEHICLE_ID = 'g6-official';
 
 export function getVehicle(id: string): VehicleSpec {
   return VEHICLES.find((v) => v.id === id) ?? VEHICLES[0];
+}
+
+/** 车型板件资料（车门等），没资料返回空数组 */
+export function listVehiclePanels(vehicle: VehicleSpec): PanelSpec[] {
+  return vehicle.panels ?? [];
 }
 
 export function listVehicleIds(): string[] {
