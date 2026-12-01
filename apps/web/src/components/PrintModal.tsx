@@ -309,7 +309,8 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
                     {cutPdf.verified.pages} 页 · {cutPdf.verified.mediaBoxMm[0]?.[0]}×{cutPdf.verified.mediaBoxMm[0]?.[1]}mm
                   </b>
                   <span>
-                    服务端回读自检：专色名 {cutPdf.verified.spotName}，文件 {cutPdf.code}.pdf；与同页板件 SVG 叠放即可裁切
+                    服务端回读自检：专色名 {cutPdf.verified.spotName}（{cutPdf.rasterDpi}dpi 图案）；刀线在专色通道里，
+                    系统预览/看图软件通常不显示，用割字软件或印前 RIP 打开才看得到
                   </span>
                 </li>
                 {cutPdf.warnings.map((w) => (

@@ -13,6 +13,10 @@ export type CutPage = {
   rects: Array<{ x: number; y: number; w: number; h: number }>;
   /** 手画刀线折线（毫米，左上原点） */
   polylines: Array<Array<[number, number]>>;
+  /** 图案底图（JPEG 字节），铺满整页；缺省则只出刀线 */
+  image?: { jpeg: Uint8Array; pxW: number; pxH: number };
+  /** 刀线描边宽度（pt，默认 1.2 ≈ 0.42mm）；割字机认路径几何，线宽只影响观感 */
+  strokeWidthPt?: number;
 };
 
 export const SPOT_COLOR_NAME = 'CutContour';
@@ -21,6 +25,24 @@ const MM_TO_PT = 72 / 25.4;
 const num = (v: number) => (Math.round(v * 1000) / 1000).toString();
 /** 内容流只有 ASCII（路径数字与操作符），latin1 字节数即字符数 */
 const latin1Length = (text: string) => text.length;
+
+/** 字符串 → 单字节数组（shared 同时给浏览器用，不能用 Node 的 Buffer） */
+function latin1Bytes(text: string): Uint8Array {
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 0xff;
+  return out;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
 const pt = (mm: number) => num(mm * MM_TO_PT);
 
 /** 左上原点的毫米坐标 → PDF 左下原点的点坐标 */
@@ -30,15 +52,13 @@ const toPdf = (xMm: number, yMm: number, pageHeightMm: number): [string, string]
 ];
 
 function pageContent(page: CutPage): string {
-  const ops: string[] = [
-    // stroking 颜色设为专色 CS0 的 100% 网点
-    'q',
-    '0.6 w',
-    '1 J',
-    '1 j',
-    `/CS0 cs`,
-    '1 SCN',
-  ];
+  const ops: string[] = ['q'];
+  if (page.image) {
+    // 底图铺满整页：图像用户单位 = 页面 pt
+    ops.push(`${pt(page.widthMm)} 0 0 ${pt(page.heightMm)} 0 0 cm`, '/Im0 Do', 'Q', 'q');
+  }
+  // 1.2pt ≈ 0.42mm：屏幕上能看见，作为裁切路径也不影响割字机（认的是路径几何）
+  ops.push(`${num(page.strokeWidthPt ?? 1.2)} w`, '1 J', '1 j', '/CS0 cs', '1 SCN');
 
   for (const rect of page.rects) {
     const [x, y] = toPdf(rect.x, rect.y + rect.h, page.heightMm); // 左下角
@@ -60,54 +80,80 @@ function pageContent(page: CutPage): string {
   return ops.join('\n');
 }
 
-export function buildCutPdf(pages: CutPage[]): string {
-  const objects: string[] = [];
-  const add = (body: string) => {
-    objects.push(body);
-    return objects.length; // 1-based 对象号
+/** 生成 PDF 字节：图案（若有）+ 专色刀线同页 */
+export function buildCutPdfBuffer(pages: CutPage[]): Uint8Array {
+  // 先排对象号：1 目录、2 页树，每页 [内容, 页面, 图像?]，最后是色彩空间与色调函数
+  let nextId = 3;
+  const plan = pages.map((page) => {
+    const contentId = nextId++;
+    const pageId = nextId++;
+    const imageId = page.image ? nextId++ : null;
+    return { contentId, pageId, imageId };
+  });
+  const csId = nextId++;
+  const fnId = nextId++;
+  const total = nextId - 1;
+
+  const objects: Uint8Array[] = new Array(total);
+  const put = (id: number, body: Uint8Array | string) => {
+    objects[id - 1] = typeof body === 'string' ? latin1Bytes(body) : body;
   };
 
-  // 先占位：1 目录、2 页树，之后每页两个对象，最后两个是色彩空间与色调转换函数
-  const catalogId = add(''); // 1
-  const pagesId = add(''); // 2
-
-  const pageIds: number[] = [];
-  for (const page of pages) {
-    const content = pageContent(page);
-    const contentId = add(`<< /Length ${latin1Length(content)} >>\nstream\n${content}\nendstream`);
-    const pageId = add(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pt(page.widthMm)} ${pt(page.heightMm)}] ` +
-        `/Resources << /ColorSpace << /CS0 ${0} 0 R >> >> /Contents ${contentId} 0 R >>`,
-    );
-    pageIds.push(pageId);
-  }
-
-  // 专色：Separation /CutContour，DeviceCMYK 替代色，100% = 洋红
-  const fnId = add(
-    '<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>',
+  put(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  put(
+    2,
+    `<< /Type /Pages /Kids [${plan.map((p) => `${p.pageId} 0 R`).join(' ')}] /Count ${plan.length} >>`,
   );
-  const csId = add(`[ /Separation /${SPOT_COLOR_NAME} /DeviceCMYK ${fnId} 0 R ]`);
 
-  // 回填 CS0 的真实对象号
-  for (let i = 0; i < pageIds.length; i++) {
-    objects[pageIds[i] - 1] = objects[pageIds[i] - 1].replace('/CS0 0 0 R', `/CS0 ${csId} 0 R`);
-  }
+  pages.forEach((page, index) => {
+    const { contentId, pageId, imageId } = plan[index];
+    const content = latin1Bytes(pageContent(page));
+    put(contentId, concatBytes([latin1Bytes(`<< /Length ${content.length} >>\nstream\n`), content, latin1Bytes('\nendstream')]));
 
-  objects[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
-  objects[pagesId - 1] =
-    `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`;
+    const xobject = imageId ? ` /XObject << /Im0 ${imageId} 0 R >>` : '';
+    put(
+      pageId,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pt(page.widthMm)} ${pt(page.heightMm)}] ` +
+        `/Resources << /ColorSpace << /CS0 ${csId} 0 R >>${xobject} >> /Contents ${contentId} 0 R >>`,
+    );
 
-  let out = '%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n';
-  const offsets: number[] = [];
-  objects.forEach((body, index) => {
-    offsets.push(latin1Length(out));
-    out += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    if (imageId && page.image) {
+      const head = latin1Bytes(
+        `<< /Type /XObject /Subtype /Image /Width ${page.image.pxW} /Height ${page.image.pxH} ` +
+          `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.image.jpeg.length} >>\nstream\n`,
+      );
+      put(imageId, concatBytes([head, page.image.jpeg, latin1Bytes('\nendstream')]));
+    }
   });
 
-  const xrefAt = latin1Length(out);
-  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const offset of offsets) out += `${String(offset).padStart(10, '0')} 00000 n \n`;
-  out += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
+  // 专色：Separation /CutContour，DeviceCMYK 替代色，100% = 洋红
+  put(fnId, '<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>');
+  put(csId, `[ /Separation /${SPOT_COLOR_NAME} /DeviceCMYK ${fnId} 0 R ]`);
+
+  const chunks: Uint8Array[] = [latin1Bytes('%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n')];
+  let offset = chunks[0].length;
+  const offsets: number[] = [];
+  objects.forEach((body, index) => {
+    offsets.push(offset);
+    const obj = concatBytes([latin1Bytes(`${index + 1} 0 obj\n`), body, latin1Bytes('\nendobj\n')]);
+    chunks.push(obj);
+    offset += obj.length;
+  });
+
+  const xrefAt = offset;
+  let xref = `xref\n0 ${total + 1}\n0000000000 65535 f \n`;
+  for (const o of offsets) xref += `${String(o).padStart(10, '0')} 00000 n \n`;
+  xref += `trailer\n<< /Size ${total + 1} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
+  chunks.push(latin1Bytes(xref));
+
+  return concatBytes(chunks);
+}
+
+/** 字符串视图（无图案时用；有 JPEG 二进制时请用 buildCutPdfBuffer） */
+export function buildCutPdf(pages: CutPage[]): string {
+  const bytes = buildCutPdfBuffer(pages);
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
   return out;
 }
 

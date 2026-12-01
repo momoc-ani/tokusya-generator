@@ -323,6 +323,21 @@ describe('刀线专色 PDF', () => {
     expect(pdfH).toBeCloseTo(Number(svgRect![4]), 1);
   });
 
+  it('每页嵌了图案（DCTDecode 图像 XObject），且仍然只有一条专色刀线', async () => {
+    const manifest = await mod.exportCutPdf(baseDesign(), vehicle);
+    const pdf = fs.readFileSync(
+      path.join(process.env.TOKUSYA_DATA_DIR!, 'prints', path.basename(manifest.url)),
+      'latin1',
+    );
+    expect(pdf).toMatch(/\/Subtype \/Image \/Width \d+ \/Height \d+ \/ColorSpace \/DeviceRGB \/BitsPerComponent 8 \/Filter \/DCTDecode/);
+    expect(pdf).toContain('/XObject << /Im0');
+    expect(pdf).toContain('/Im0 Do');
+    // 图案里不再画粉色虚线，刀线只以专色存在
+    expect(pdf.match(/\/Separation \/CutContour/g)).toHaveLength(1);
+    expect(manifest.pages[0].px[0]).toBeGreaterThan(1000);
+    expect(manifest.rasterDpi).toBe(72);
+  });
+
   it('没有板件资料时给出明确错误，而不是生成空 PDF', async () => {
     const bare = { ...vehicle, panels: [] } as VehicleSpec;
     await expect(mod.exportCutPdf(baseDesign(), bare)).rejects.toThrow(/板件资料/);

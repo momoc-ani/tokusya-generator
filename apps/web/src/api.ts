@@ -17,7 +17,8 @@ import type {
 export type CutPdfManifest = {
   code: string;
   url: string;
-  pages: Array<{ panelId: string; panelName: string; paperMm: [number, number] }>;
+  pages: Array<{ panelId: string; panelName: string; paperMm: [number, number]; px: [number, number] }>;
+  rasterDpi: number;
   spot: { name: string; colorspace: 'Separation'; tint: string };
   verified: { separation: boolean; spotName: string | null; pages: number; mediaBoxMm: Array<[number, number]> };
   warnings: string[];

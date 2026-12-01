@@ -13,8 +13,16 @@ import {
 } from '@tokusya/shared';
 import { DATA_DIR, MEDIA_DIR, newId } from '../store';
 import { panelSizeFor } from '../photo/draft';
+import sharp from 'sharp';
 import { nestOnRoll } from '@tokusya/shared';
-import { buildCutPdf, inspectCutPdf, SPOT_COLOR_NAME, type CutPage } from '@tokusya/shared';
+import { buildCutPdfBuffer, inspectCutPdf, SPOT_COLOR_NAME, type CutPage } from '@tokusya/shared';
+
+/**
+ * 合成 PDF 里图案的栅格分辨率。librsvg 在 96dpi 以上会把 A0 页撑到 6 000px、
+ * 单页渲染 20 秒起跳，而 110dpi 直接超时；72dpi（A0 → 3 370×2 384）单页约 5 秒，
+ * 核对贴花位置够用。正式出图仍走 SVG / 1:1 分块页，不靠这份合成文件。
+ */
+const PANEL_RASTER_DPI = 72;
 import {
   findSeamCrossings,
   panelSeamEdges,
@@ -904,6 +912,8 @@ async function renderPanelSvg(
   panel: PanelSpec,
   code: string,
   allSeams: SeamCrossing[] = [],
+  /** 合成 PDF 时图案里不要画刀线：刀线只以专色通道存在，避免双份墨 */
+  opts: { omitCutline?: boolean } = {},
 ): Promise<{ svg: string; sheet: Omit<PanelSheet, 'url'> }> {
   const layout = panelSheetLayout(design, vehicle, panel);
   const { real, comp, bleed, paper, scale, artX, artY, artW, artH, surfaceW, surfaceH, panelX, panelY, toPanel } = layout;
@@ -970,7 +980,7 @@ async function renderPanelSvg(
   const mySeams = seamsForPanel(allSeams, panel.id);
   const seamEdges = panelSeamEdges(allSeams, panel.id);
   const overlapMm = resolveSeamOverlap(design);
-  const cutColor = design.print?.cutLineColor || '#ff00ff';
+  const cutColor = opts.omitCutline ? 'none' : design.print?.cutLineColor || '#ff00ff';
   // 图案裁剪范围：常规按出血，跨缝那两侧至少留到「搭接余量」
   const extraBeyondBleed = Math.max(0, overlapMm - bleed);
   let clipX = artX;
@@ -1115,7 +1125,9 @@ async function renderPanelSvg(
         ${decals.length} 张贴花落在本板件　${design.paintLayers?.some((l) => l.surface === panel.surface && l.strokes.length) ? '含绘制层' : ''}
       </text>
       <text x="${MARGIN}" y="${paper.h - MARGIN}" font-size="2.9" fill="#6b7280">
-        施工：先按 P1–P4 与红色参考点对准实车，再从板件中心向边缘赶平；洋红虚线 = 刀线（沿此裁切）${mySeams.length ? `；紫色斜纹 = 跨缝搭接 ${overlapMm}mm（压在对侧下方）` : ''}。${
+        施工：先按 P1–P4 与红色参考点对准实车，再从板件中心向边缘赶平；${
+          opts.omitCutline ? '刀线在专色通道 CutContour（预览不显示，割字软件/RIP 里可见）' : '洋红虚线 = 刀线（沿此裁切）'
+        }${mySeams.length ? `；紫色斜纹 = 跨缝搭接 ${overlapMm}mm（压在对侧下方）` : ''}。${
           seamNote ? `　${seamNote}` : ''
         }
       </text>
@@ -1189,7 +1201,9 @@ export interface CutPdfManifest {
   designName: string;
   vehicleName: string;
   url: string;
-  pages: Array<{ panelId: string; panelName: string; paperMm: [number, number] }>;
+  pages: Array<{ panelId: string; panelName: string; paperMm: [number, number]; px: [number, number] }>;
+  /** 图案栅格化分辨率 */
+  rasterDpi: number;
   spot: { name: string; colorspace: 'Separation'; tint: string };
   /** 服务端回读生成的文件自检：专色名、页数、页面尺寸 */
   verified: ReturnType<typeof inspectCutPdf>;
@@ -1214,23 +1228,38 @@ export async function exportCutPdf(design: DesignDoc, vehicle: VehicleSpec): Pro
       .filter((cut) => cut.surface === panel.surface && cut.points.length > 1)
       .map((cut) => cut.points.map(([x, y]) => layout.toPanel(x * layout.surfaceW, y * layout.surfaceH) as [number, number]));
 
+    // 图案（不含刀线）栅格化后嵌进同一页：位图贴花没法直接进 PDF 矢量流
+    const { svg } = await renderPanelSvg(design, vehicle, panel, `TKP-${newId('').slice(0, 8).toUpperCase()}`, [], {
+      omitCutline: true,
+    });
+    const raster = await sharp(Buffer.from(svg), { density: PANEL_RASTER_DPI })
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality: 88 })
+      .toBuffer({ resolveWithObject: true });
+
     pages.push({
       widthMm: layout.paper.w,
       heightMm: layout.paper.h,
       rects: [{ x: layout.cutRect.x, y: layout.cutRect.y, w: layout.cutRect.w, h: layout.cutRect.h }],
       polylines,
+      image: { jpeg: new Uint8Array(raster.data), pxW: raster.info.width, pxH: raster.info.height },
     });
-    pageInfo.push({ panelId: panel.id, panelName: panel.name, paperMm: [layout.paper.w, layout.paper.h] });
+    pageInfo.push({
+      panelId: panel.id,
+      panelName: panel.name,
+      paperMm: [layout.paper.w, layout.paper.h],
+      px: [raster.info.width, raster.info.height],
+    });
   }
 
   if (!(design.cutPaths ?? []).length) warnings.push('设计稿里没有手画刀线，PDF 只含板件外框刀线。');
 
   const code = `TKP-${newId('').slice(0, 8).toUpperCase()}-CUT`;
-  const pdf = buildCutPdf(pages);
+  const pdf = buildCutPdfBuffer(pages);
   fs.mkdirSync(PRINT_DIR, { recursive: true });
   const fileName = `${code}.pdf`;
   const file = path.join(PRINT_DIR, fileName);
-  fs.writeFileSync(file, pdf, 'latin1');
+  fs.writeFileSync(file, Buffer.from(pdf));
 
   const verified = inspectCutPdf(fs.readFileSync(file, 'latin1'));
   if (!verified.separation) throw new Error('刀线 PDF 自检失败：没有写进专色通道');
@@ -1242,6 +1271,7 @@ export async function exportCutPdf(design: DesignDoc, vehicle: VehicleSpec): Pro
     vehicleName: vehicle.name,
     url: `/prints/${fileName}`,
     pages: pageInfo,
+    rasterDpi: PANEL_RASTER_DPI,
     spot: { name: verified.spotName ?? SPOT_COLOR_NAME, colorspace: 'Separation', tint: '100%' },
     verified,
     warnings,
