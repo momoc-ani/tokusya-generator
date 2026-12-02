@@ -254,6 +254,15 @@ export interface PrintManifest {
   warnings: string[];
 }
 
+/**
+ * 涂装风格：
+ *  - sparse    大留白（默认）：少量主体 + 大量白底，是多数痛车的做法
+ *  - full-wrap 满版/带背景：整版图案铺满车身，图案自带背景或本身就是整版彩绘
+ * 留白目标只对 sparse 是硬要求；full-wrap 下不套用。
+ */
+export const liveryStyleSchema = z.enum(['sparse', 'full-wrap']).default('sparse');
+export type LiveryStyle = z.infer<typeof liveryStyleSchema>;
+
 /** 整车包覆：整版图按世界坐标三向投影铺满车身，用于整版彩绘/拉花 */
 export const wrapSchema = z.object({
   enabled: z.boolean().default(false),
@@ -337,6 +346,8 @@ export const designInputSchema = z.object({
   anchors: z.array(anchorSchema).default([]),
   print: printSettingsSchema.default({}),
   wrap: wrapSchema.default({}),
+  /** 涂装风格：大留白（默认）或满版/带背景 */
+  liveryStyle: liveryStyleSchema,
   /** 实车实测面板尺寸（毫米）：覆盖车模推算值，决定打印比例 */
   surfaceSizes: z
     .record(z.object({ widthMm: z.number().min(50).max(8000), heightMm: z.number().min(50).max(8000) }))

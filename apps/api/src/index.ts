@@ -17,6 +17,9 @@ import {
   isValidAnchor,
   sortAnchored,
   runPreflight,
+  AGENT_PROFILE,
+  AGENT_PROFILE_MARKDOWN,
+  buildLiverySystemPrompt,
   type ChatEvent,
   type ChatMetrics,
   type DesignDoc,
@@ -69,7 +72,7 @@ import { probePoints, type ProbeRequest } from './calibration/probe';
 import { listAllVehicles, resolveVehicle } from './vehicles';
 import { cancelJob, enqueueJob, getJob, jobSummary, listJobs, retryJob } from './jobs';
 import { buildPhotoDraft, findPanel, resolvePanelSize } from './photo/draft';
-import { findBuiltinPattern } from './ai/tools';
+import { TOOL_DEFINITIONS, findBuiltinPattern } from './ai/tools';
 import { mapPhotoPoint, quadCenter } from './photo/frame';
 import { demoPanelSummary, ensurePanelDemo } from './demo';
 import { isShareActive, shareDaysLeft, sharePath, shareStore, type ShareComment } from './share';
@@ -84,6 +87,7 @@ import {
   printableSurfaces,
 } from './media/print';
 import { runChat } from './ai/engine';
+import { buildAgentFacts } from './ai/facts';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? '127.0.0.1';
@@ -617,6 +621,43 @@ app.get('/api/vehicles/drafts', async () =>
   listVehicleDrafts().map((draft) => ({ ...draft, vehicle: draftToVehicleSpec(draft) })),
 );
 
+/* ------------------------------ Agent 规范 ------------------------------ */
+
+/**
+ * 痛车 Agent 的公开规范。
+ * 外部 Agent（codex-cli / claude code 等）按这个文件接入：
+ *   GET /api/agent/agents.md   读规范（人读）
+ *   GET /api/agent/profile     读规范 + 完整工具 schema + 当前稿件的系统提示词（机器读）
+ */
+app.get('/api/agent/agents.md', async (_req, reply) => {
+  reply.type('text/markdown; charset=utf-8');
+  return AGENT_PROFILE_MARKDOWN;
+});
+
+app.get('/api/agent/profile', async (req) => {
+  const { designId } = (req.query ?? {}) as { designId?: string };
+  const design = designId ? getDesign(designId) : undefined;
+  const facts = design ? buildAgentFacts(design) : undefined;
+  return {
+    profile: AGENT_PROFILE,
+    agentsMarkdown: AGENT_PROFILE_MARKDOWN,
+    tools: TOOL_DEFINITIONS,
+    systemPrompt: facts ? buildLiverySystemPrompt(facts) : null,
+    facts: facts ?? null,
+    endpoints: {
+      vehicles: 'GET /api/vehicles',
+      media: 'GET /api/media',
+      design: 'GET /api/designs/:id',
+      patchDesign: 'PATCH /api/designs/:id',
+      preflight: 'GET /api/designs/:id/preflight',
+      jobs: 'POST /api/jobs',
+      printPanels: 'POST /api/designs/:id/print/panels',
+      printTiles: 'POST /api/designs/:id/print/tiles',
+      cutPdf: 'POST /api/designs/:id/print/cut-pdf',
+    },
+  };
+});
+
 /** 设计器车系列表：静态车系 + 已采用草稿 */
 app.get('/api/vehicles', async () => listAllVehicles());
 
@@ -667,6 +708,7 @@ app.get('/api/designs/:id/preflight', async (req, reply) => {
     paint: design.paint,
     decals: design.decals,
     panels: listVehiclePanels(vehicle),
+    liveryStyle: design.liveryStyle,
     surfaceSizes: design.surfaceSizes,
     surfaceCurvature: design.surfaceCurvature,
     paintLayerCount: design.paintLayers.length,

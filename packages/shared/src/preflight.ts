@@ -1,4 +1,4 @@
-import type { Decal, PanelSpec, PrintSettings, SurfaceId } from './types';
+import type { Decal, LiveryStyle, PanelSpec, PrintSettings, SurfaceId } from './types';
 import { SURFACE_IDS, SURFACE_LABELS } from './types';
 
 /**
@@ -24,6 +24,8 @@ export type PreflightInput = {
   surfaceSizes: Partial<Record<SurfaceId, { widthMm: number; heightMm: number }>>;
   surfaceCurvature?: Partial<Record<SurfaceId, number>>;
   paintLayerCount?: number;
+  /** 涂装风格：满版/带背景时不套用留白目标 */
+  liveryStyle?: LiveryStyle;
 };
 
 /** 白底留白目标：≥60%（真实痛车实拍口径），按外接框估算覆盖率 */
@@ -389,11 +391,19 @@ export function runPreflight(input: PreflightInput): PreflightReport {
     });
   }
 
-  // 10. 白底留白
+  // 10. 白底留白（满版/带背景风格不适用）
   const ink = inkCoverage(visible, surfaceWeights(input));
   const white = Number((1 - ink).toFixed(4));
+  const fullWrap = input.liveryStyle === 'full-wrap';
   if (visible.length === 0) {
     items.push({ id: 'white-space', level: 'pass', title: '空稿', detail: '没有图案也就谈不上留白' });
+  } else if (fullWrap) {
+    items.push({
+      id: 'white-space',
+      level: 'pass',
+      title: '满版风格，跳过留白目标',
+      detail: `本稿声明为满版/带背景（留白约 ${Math.round(white * 100)}%），留白目标只对大留白风格成立；请确认图案本身已带背景、不需要靠车漆底色留白`,
+    });
   } else if (white >= WHITE_SPACE_TARGET) {
     items.push({
       id: 'white-space',
@@ -406,14 +416,14 @@ export function runPreflight(input: PreflightInput): PreflightReport {
       id: 'white-space',
       level: 'warn',
       title: `留白 ${Math.round(white * 100)}%，不足 60%`,
-      detail: '图案铺得太满会盖住车身线条；留白按外接框估，透明边多的图案实际会更宽，可先看效果图再定',
+      detail: '默认大留白风格下，图案铺得太满会盖住车身线条；留白按外接框估，透明边多的图案实际会更宽。若确实是满版/带背景设计，把风格标成「满版」即可不再套用此目标',
     });
   } else {
     items.push({
       id: 'white-space',
       level: 'warn',
       title: `留白只剩 ${Math.round(white * 100)}%`,
-      detail: '几乎整面铺满，成车会显得闷；除非就是满版风格，否则收掉一部分底纹',
+      detail: '几乎整面铺满。大留白风格下成车会显得闷，建议收掉一部分底纹；确实是满版/带背景设计则把风格标成「满版」，此项自动跳过',
     });
   }
 
@@ -444,13 +454,14 @@ export function runPreflight(input: PreflightInput): PreflightReport {
     });
   }
 
-  // 12. 专色刀线
-  const pureName = pureProcessColorName(print.cutLineColor);
+  // 12. 专色刀线（老设计稿可能没这个字段，兜底用惯例色）
+  const cutLineColor = print.cutLineColor ?? '#ff00ff';
+  const pureName = pureProcessColorName(cutLineColor);
   if (pureName) {
     items.push({
       id: 'cutline-spot',
       level: 'pass',
-      title: `刀线 ${print.cutLineColor} = ${pureName}`,
+      title: `刀线 ${cutLineColor} = ${pureName}`,
       detail: '符合 CutContour 惯例；导出 PDF 时要建成专色并命名 CutContour（画面上一条粉线印厂认不出来）',
     });
   } else {

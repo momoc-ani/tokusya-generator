@@ -1,5 +1,6 @@
 import {
   SURFACE_LABELS,
+  buildLiverySystemPrompt,
   defaultAnchorsForSurface,
   getVehicle,
   type ChatEvent,
@@ -10,34 +11,15 @@ import { addVersion, getSettings, listMedia, listProviders, publicAiConfig, reso
 import { listAllVehicles, resolveVehicle } from '../vehicles';
 import { DesignEditor, TOOL_DEFINITIONS, executeTool, providerBrief, toolTitle } from './tools';
 import { runRuleEngine } from './rules';
+import { buildAgentFacts } from './facts';
 
-function systemPrompt(design: DesignDoc, mediaSummary: string) {
-  const vehicle = resolveVehicle(design.vehicleId);
-  const vehicleList = listAllVehicles()
-    .map((item) => `${item.id}（${item.name}${item.demoOnly ? '，仅演示' : ''}）`)
-    .join('、');
-  return `你是「痛车生成器」的设计助手，服务于汽车贴花（itasha / 痛车）设计工作台。
-
-当前车系：${vehicle.name}（车长 ${vehicle.dimensions?.length ?? 4400}mm，轴距 ${vehicle.dimensions?.wheelbase ?? 0}mm）
-可贴的语义面：hood 引擎盖、roof 车顶、left 左侧身、right 右侧身、front 前脸、rear 车尾
-
-可用车系（set_vehicle 只能填这些 id）：${vehicleList}
-
-设计稿当前状态（JSON）：
-${JSON.stringify({ paint: design.paint, decals: design.decals.map((d) => ({ id: d.id, name: d.name, surface: d.surface, u: d.u, v: d.v, width: d.width, height: d.height, rotation: d.rotation, opacity: d.opacity })), camera: design.camera })}
-
-素材库（只能用这些 media_id / pattern，禁止编造 URL）：
-${mediaSummary}
-
-工作规则：
-1. 一切改动都通过工具调用完成，不要只描述。可以一次调用多个工具完成多步需求。
-2. 贴花坐标用语义参数：surface + u/v（-0.5~0.5 面内锚点）+ width/height（占该面比例）+ rotation（度）+ opacity。
-3. 左右对称需求用 add_decal 的 mirror=true，不要手动算两侧坐标。
-4. 尺寸参考：引擎盖或侧身满幅贴花 width 取 0.45~0.7；小点缀取 0.2~0.3。
-5. 颜色必须是 #RRGGBB。用户说「樱花粉」「深海蓝」这类词时选合适色值，不要保留文字。
-6. 用户要求生成新图案时才调用 generate_image；它依赖本地 ComfyUI，可能失败，失败就如实说明并建议先上传。
-7. 回复用中文，口语、简短，说明做了什么（面、尺寸、角度），不要贴大段 JSON。
-8. 用户提到打印、锚点、贴装时，提醒可用「打印校验」导出带 A/B/C/D 锚点的模板并回填实测间距。`;
+/**
+ * 系统提示词由「痛车 Agent 规范 + 运行时事实」两部分拼成：
+ * 规范是静态的（AGENT_PROFILE），事实是每次对话现读的（车系、板件、素材、当前稿）。
+ * 这样外部 Agent 拿到的规范文件（/api/agent/agents.md）和对话里用的完全同源。
+ */
+function systemPrompt(design: DesignDoc, _mediaSummary: string) {
+  return buildLiverySystemPrompt(buildAgentFacts(design));
 }
 
 function mediaSummary(): string {

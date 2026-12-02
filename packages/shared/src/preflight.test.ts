@@ -287,6 +287,30 @@ describe('白底留白估算', () => {
     expect(item.level).toBe('warn');
     expect(item.title).toMatch(/不足 60%|只剩/);
   });
+
+  it('满版/带背景风格：留白检查自动跳过，不报不足', () => {
+    const busy = base({
+      liveryStyle: 'full-wrap',
+      decals: [
+        decal({ u: 0.2, v: 0.2, width: 0.8, height: 0.5 }),
+        decal({ id: 'd2', u: -0.2, v: -0.2, width: 0.8, height: 0.5 }),
+      ],
+    });
+    const item = pick(runPreflight(busy), 'white-space');
+    expect(item.level).toBe('pass');
+    expect(item.title).toMatch(/满版/);
+    expect(item.detail).toMatch(/留白目标只对大留白风格成立/);
+  });
+
+  it('大留白风格下同样的稿子仍会提示留白不足（风格是开关，不是忽略项）', () => {
+    const busy = base({
+      decals: [
+        decal({ u: 0.2, v: 0.2, width: 0.8, height: 0.5 }),
+        decal({ id: 'd2', u: -0.2, v: -0.2, width: 0.8, height: 0.5 }),
+      ],
+    });
+    expect(pick(runPreflight(busy), 'white-space').level).toBe('warn');
+  });
 });
 
 describe('G6 官方模型的板件数据（B 柱可判定）', () => {

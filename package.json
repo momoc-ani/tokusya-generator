@@ -15,7 +15,8 @@
     "build:api": "npm run build -w @tokusya/api",
     "start": "npm run start -w @tokusya/api",
     "typecheck": "tsc -p packages/shared --noEmit && tsc -p apps/api --noEmit && tsc -p apps/web --noEmit",
-    "test": "npm test -w @tokusya/shared && npm test -w @tokusya/web && npm test -w @tokusya/api"
+    "test": "npm test -w @tokusya/shared && npm test -w @tokusya/web && npm test -w @tokusya/api",
+    "agent:md": "tsx scripts/write-agents-md.ts"
   },
   "engines": {
     "node": ">=20"
@@ -23,6 +24,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "concurrently": "^10.0.7",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
 }

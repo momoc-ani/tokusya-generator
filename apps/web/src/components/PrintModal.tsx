@@ -44,6 +44,7 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
   const [busy, setBusy] = useState(false);
   const [measured, setMeasured] = useState<Record<string, string>>({});
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+  const [style, setStyle] = useState<'sparse' | 'full-wrap'>(design.liveryStyle ?? 'sparse');
   const [cutPdf, setCutPdf] = useState<Awaited<ReturnType<typeof api.cutPdf>> | null>(null);
   const [cutBusy, setCutBusy] = useState(false);
   const [cutJob, setCutJob] = useState<{ progress: number; message: string } | null>(null);
@@ -341,6 +342,21 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
                     刀线在专色通道里，系统预览通常不显示，用割字软件或印前 RIP 打开才看得到
                   </span>
                 </li>
+                <li className={cutPdf.ink.maxPct > cutPdf.ink.limitPct ? 'preflight-warn' : 'preflight-pass'}>
+                  <b>
+                    图案色彩空间 {cutPdf.imageColorSpace} ·{' '}
+                    {cutPdf.iccProfile === 'system'
+                      ? '系统 CMYK ICC 配置'
+                      : cutPdf.iccProfile === 'builtin'
+                        ? '内置 CMYK profile'
+                        : '朴素换算（无色彩管理）'}
+                  </b>
+                  <span>
+                    总墨量峰值 {cutPdf.ink.maxPct}%（平均 {cutPdf.ink.avgPct}%，限值 {cutPdf.ink.limitPct}%）；
+                    超限像素 {(cutPdf.ink.overLimitRatio * 100).toFixed(3)}%。
+                    图案已是 4 通道 CMYK 位图，印厂可直接按 CMYK 出片
+                  </span>
+                </li>
                 {cutPdf.warnings.map((w) => (
                   <li key={w} className="preflight-warn">
                     <b>提示</b>
@@ -352,6 +368,32 @@ export function PrintModal({ design, vehicle, studio, onDesign, onClose, onError
           )}
 
           <div className="preflight">
+            <div className="calib-head">
+              <b>涂装风格</b>
+              <span className="hint" style={{ margin: 0, fontSize: 12 }}>
+                {style === 'full-wrap' ? '满版/带背景：留白目标不适用' : '大留白：默认留白 ≥60%'}
+              </span>
+              <div className="spacer" />
+              {(['sparse', 'full-wrap'] as const).map((v) => (
+                <button
+                  key={v}
+                  className={style === v ? 'chip active' : 'chip'}
+                  onClick={async () => {
+                    setStyle(v);
+                    try {
+                      // 先落库再复查，避免防抖保存与检查抢跑
+                      const saved = await api.patchDesign(design.id, { liveryStyle: v });
+                      onDesign(saved);
+                      setPreflight(await api.preflight(design.id));
+                    } catch (err) {
+                      onError((err as Error).message);
+                    }
+                  }}
+                >
+                  {v === 'sparse' ? '大留白' : '满版/带背景'}
+                </button>
+              ))}
+            </div>
             <div className="calib-head">
               <b>印前检查</b>
               {preflight && (

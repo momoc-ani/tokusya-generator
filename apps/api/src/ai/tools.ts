@@ -18,6 +18,7 @@ import { listVehiclePanels, panelPlacement } from '@tokusya/shared';
 import { calibrateVehicle } from '../calibration/calibrate';
 import { resolveModelPath, saveVehicleDraft } from '../calibration/drafts';
 import { generateWithProvider } from '../media/adapters';
+import { LIVERY_TOOL_DEFINITIONS, executeLiveryTool, liveryToolTitle } from './liveryTools';
 
 const FINISH: Record<string, Partial<Paint>> = {
   gloss: { roughness: 0.12, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.04 },
@@ -192,6 +193,8 @@ function clamp(v: number, min: number, max: number) {
 /* --------------------------------- 工具定义 -------------------------------- */
 
 export const TOOL_DEFINITIONS = [
+  // 意图级工具放前面：AI 优先看到「排版正确」的入口，低层工具是逃生舱
+  ...LIVERY_TOOL_DEFINITIONS,
   {
     type: 'function' as const,
     function: {
@@ -365,6 +368,8 @@ export const TOOL_DEFINITIONS = [
 ];
 
 export function toolTitle(name: string, args: Record<string, unknown>): string {
+  const livery = liveryToolTitle(name, args);
+  if (livery) return livery;
   switch (name) {
     case 'add_decal':
       return `贴花 → ${SURFACE_LABELS[args.surface as SurfaceId] ?? args.surface}`;
@@ -417,6 +422,10 @@ export async function executeTool(
   const media = listMedia();
   const str = (k: string) => (typeof args[k] === 'string' ? (args[k] as string) : undefined);
   const num = (k: string) => (typeof args[k] === 'number' ? (args[k] as number) : undefined);
+
+  // 意图级工具（排版正确的那层）优先
+  const livery = await executeLiveryTool(name, args, editor);
+  if (livery) return livery;
 
   switch (name) {
     case 'add_decal': {
