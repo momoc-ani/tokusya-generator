@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { panelCompensation, panelPlacement, type DesignDoc, type VehicleSpec } from '@tokusya/shared';
+import { jpegComponentCount, panelCompensation, panelPlacement, type DesignDoc, type VehicleSpec } from '@tokusya/shared';
 
 // 必须在导入 print 之前指向临时数据目录，避免污染项目 data/
 process.env.TOKUSYA_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tokusya-print-test-'));
@@ -293,7 +293,12 @@ describe('刀线专色 PDF', () => {
     );
     expect(pdf).toContain('[ /Separation /CutContour /DeviceCMYK');
     expect(pdf).toContain('/CS0 cs');
-    expect(pdf).not.toMatch(/\bRG\b|\brg\b/);
+    // 只在矢量内容流里查 RGB 算子：图案是二进制 JPEG，整份文件扫会误报
+    const vectorStreams = (pdf.match(/stream\n[\s\S]*?\nendstream/g) ?? []).filter((chunk) =>
+      chunk.includes('/CS0 cs'),
+    );
+    expect(vectorStreams.length).toBeGreaterThan(0);
+    for (const chunk of vectorStreams) expect(chunk).not.toMatch(/\bRG\b|\brg\b/);
   });
 
   it('刀线矩形与板件 SVG 的刀线层完全重合（两张叠放能对齐）', async () => {
@@ -333,13 +338,40 @@ describe('刀线专色 PDF', () => {
       path.join(process.env.TOKUSYA_DATA_DIR!, 'prints', path.basename(manifest.url)),
       'latin1',
     );
-    expect(pdf).toMatch(/\/Subtype \/Image \/Width \d+ \/Height \d+ \/ColorSpace \/DeviceRGB \/BitsPerComponent 8 \/Filter \/DCTDecode/);
+    expect(pdf).toMatch(/\/Subtype \/Image \/Width \d+ \/Height \d+ \/ColorSpace \/DeviceCMYK \/BitsPerComponent 8 \/Filter \/DCTDecode \/Decode \[1 0 1 0 1 0 1 0\]/);
+    expect(pdf).not.toContain('/ColorSpace /DeviceRGB');
     expect(pdf).toContain('/XObject << /Im0');
     expect(pdf).toContain('/Im0 Do');
     // 图案里不再画粉色虚线，刀线只以专色存在
     expect(pdf.match(/\/Separation \/CutContour/g)).toHaveLength(1);
     expect(manifest.pages[0].px[0]).toBeGreaterThan(1000);
     expect(manifest.rasterDpi).toBe(40);
+  });
+
+  it('图案是真正的 4 通道 CMYK 位图，不是 RGB 改名', async () => {
+    const manifest = await mod.exportCutPdf(baseDesign(), vehicle, { dpi: 40 });
+    // latin1 是 1 字节 1 字符，字符串下标即字节偏移
+    const pdf = fs.readFileSync(
+      path.join(process.env.TOKUSYA_DATA_DIR!, 'prints', path.basename(manifest.url)),
+      'latin1',
+    );
+    const head = /\/Filter \/DCTDecode(?: \/Decode \[[^\]]*\])? \/Length (\d+) >>\nstream\n/.exec(pdf);
+    expect(head).not.toBeNull();
+    const start = head!.index + head![0].length;
+    const jpeg = pdf.slice(start, start + Number(head![1]));
+    expect(jpegComponentCount(new Uint8Array(Buffer.from(jpeg, 'latin1')))).toBe(4);
+  });
+
+  it('manifest 报告色彩空间、ICC 路径与墨量统计', async () => {
+    const manifest = await mod.exportCutPdf(baseDesign(), vehicle, { dpi: 40 });
+    expect(manifest.imageColorSpace).toBe('DeviceCMYK');
+    expect(['system', 'builtin', 'naive']).toContain(manifest.iccProfile);
+    expect(manifest.verified.imageColorSpaces).toContain('DeviceCMYK');
+    expect(manifest.verified.hasDeviceRgb).toBe(false);
+    expect(manifest.ink.pixels).toBeGreaterThan(0);
+    expect(manifest.ink.maxPct).toBeGreaterThan(0);
+    expect(manifest.ink.maxPct).toBeLessThanOrEqual(400);
+    expect(manifest.ink.limitPct).toBe(300);
   });
 
   it('没有板件资料时给出明确错误，而不是生成空 PDF', async () => {

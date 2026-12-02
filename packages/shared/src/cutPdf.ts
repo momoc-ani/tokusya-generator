@@ -13,13 +13,32 @@ export type CutPage = {
   rects: Array<{ x: number; y: number; w: number; h: number }>;
   /** 手画刀线折线（毫米，左上原点） */
   polylines: Array<Array<[number, number]>>;
-  /** 图案底图（JPEG 字节），铺满整页；缺省则只出刀线 */
-  image?: { jpeg: Uint8Array; pxW: number; pxH: number };
+  /**
+   * 图案底图（JPEG 字节），铺满整页；缺省则只出刀线。
+   * colorSpace 决定图像 XObject 的色彩空间：
+   * 印刷链路用 DeviceCMYK（业界惯例，Acrobat / RIP 都这么嵌），
+   * DeviceRGB 只用于屏幕预览稿。
+   */
+  image?: {
+    jpeg: Uint8Array;
+    pxW: number;
+    pxH: number;
+    colorSpace?: 'DeviceRGB' | 'DeviceCMYK';
+  };
   /** 刀线描边宽度（pt，默认 1.2 ≈ 0.42mm）；割字机认路径几何，线宽只影响观感 */
   strokeWidthPt?: number;
 };
 
 export const SPOT_COLOR_NAME = 'CutContour';
+/**
+ * CMYK 位图在 PDF 里的 Decode 数组。
+ *
+ * JPEG 的 CMYK 数据按 Adobe 约定存储（0 = 满墨），而 PDF 的 DeviceCMYK 语义是
+ * 0 = 无墨，两者相反，必须用这个数组翻过来。
+ * 实测：不加这个数组，CoreGraphics 与 PDFium 都会把整幅图渲染成黑色；
+ * 加上之后两个引擎的取色都正确。
+ */
+export const CMYK_JPEG_DECODE = '[1 0 1 0 1 0 1 0]';
 const MM_TO_PT = 72 / 25.4;
 
 const num = (v: number) => (Math.round(v * 1000) / 1000).toString();
@@ -118,9 +137,13 @@ export function buildCutPdfBuffer(pages: CutPage[]): Uint8Array {
     );
 
     if (imageId && page.image) {
+      // 图像的色彩空间写在 XObject 上，与页面资源里的专色无关
+      const imageSpace = page.image.colorSpace ?? 'DeviceRGB';
+      // CMYK 位图必须配 Decode 翻转 Adobe 约定的墨值，否则整幅图渲染成黑色
+      const decode = imageSpace === 'DeviceCMYK' ? ` /Decode ${CMYK_JPEG_DECODE}` : '';
       const head = latin1Bytes(
         `<< /Type /XObject /Subtype /Image /Width ${page.image.pxW} /Height ${page.image.pxH} ` +
-          `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.image.jpeg.length} >>\nstream\n`,
+          `/ColorSpace /${imageSpace} /BitsPerComponent 8 /Filter /DCTDecode${decode} /Length ${page.image.jpeg.length} >>\nstream\n`,
       );
       put(imageId, concatBytes([head, page.image.jpeg, latin1Bytes('\nendstream')]));
     }
@@ -157,12 +180,16 @@ export function buildCutPdf(pages: CutPage[]): string {
   return out;
 }
 
-/** 自检：从生成的字节里读出专色名、页数与页面尺寸，用来证明刀线真的进了专色通道 */
+/** 自检：从生成的字节里读出专色名、页数、页面尺寸与图像色彩空间，用来证明刀线进了专色通道、图案是 CMYK */
 export function inspectCutPdf(pdf: string): {
   separation: boolean;
   spotName: string | null;
   pages: number;
   mediaBoxMm: Array<[number, number]>;
+  /** 图像 XObject 用到的色彩空间（按出现顺序） */
+  imageColorSpaces: string[];
+  /** 是否还残留 DeviceRGB 图像（印刷稿不该有） */
+  hasDeviceRgb: boolean;
 } {
   const spot = /\/Separation\s*\/([A-Za-z0-9_]+)/.exec(pdf);
   const pageCount = (pdf.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
@@ -175,5 +202,18 @@ export function inspectCutPdf(pdf: string): {
       Math.round((Number(m[2]) / MM_TO_PT) * 10) / 10,
     ]);
   }
-  return { separation: !!spot, spotName: spot?.[1] ?? null, pages: pageCount, mediaBoxMm };
+  const imageColorSpaces: string[] = [];
+  const spaceRe = /\/ColorSpace\s*\/(Device[A-Za-z]+|ICCBased|CalRGB|Gray)/g;
+  let s: RegExpExecArray | null;
+  while ((s = spaceRe.exec(pdf))) {
+    if (!imageColorSpaces.includes(s[1])) imageColorSpaces.push(s[1]);
+  }
+  return {
+    separation: !!spot,
+    spotName: spot?.[1] ?? null,
+    pages: pageCount,
+    mediaBoxMm,
+    imageColorSpaces,
+    hasDeviceRgb: imageColorSpaces.includes('DeviceRGB'),
+  };
 }

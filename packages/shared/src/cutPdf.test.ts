@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { buildCutPdf, inspectCutPdf, SPOT_COLOR_NAME, type CutPage } from './cutPdf';
+import { buildCutPdf, CMYK_JPEG_DECODE, inspectCutPdf, SPOT_COLOR_NAME, type CutPage } from './cutPdf';
+
+// 一张 1×1 的假 JPEG（只需要字节存在，写进 PDF 的图像流）
+const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04, 0x00, 0x00, 0xff, 0xd9]);
 
 const page = (patch: Partial<CutPage> = {}): CutPage => ({
   widthMm: 420,
@@ -62,6 +65,34 @@ describe('刀线 PDF 专色通道', () => {
     const info = inspectCutPdf(buildCutPdf([]));
     expect(info.pages).toBe(0);
     expect(info.separation).toBe(true);
+  });
+
+  it('图案声明 DeviceCMYK 时，图像 XObject 写 /ColorSpace /DeviceCMYK', () => {
+    const pdf = buildCutPdf([
+      page({ image: { jpeg: fakeJpeg, pxW: 10, pxH: 10, colorSpace: 'DeviceCMYK' } }),
+    ]);
+    expect(pdf).toContain('/ColorSpace /DeviceCMYK');
+    expect(pdf).not.toContain('/ColorSpace /DeviceRGB');
+    const info = inspectCutPdf(pdf);
+    expect(info.imageColorSpaces).toEqual(['DeviceCMYK']);
+    expect(info.hasDeviceRgb).toBe(false);
+  });
+
+  it('CMYK 位图必须带翻转墨值的 Decode 数组（否则渲染成全黑）', () => {
+    const pdf = buildCutPdf([
+      page({ image: { jpeg: fakeJpeg, pxW: 10, pxH: 10, colorSpace: 'DeviceCMYK' } }),
+    ]);
+    expect(pdf).toContain(`/Decode ${CMYK_JPEG_DECODE}`);
+    // RGB 位图不需要
+    const rgb = buildCutPdf([page({ image: { jpeg: fakeJpeg, pxW: 10, pxH: 10 } })]);
+    expect(rgb).not.toContain('/Decode');
+  });
+
+  it('没指定色彩空间时保持 DeviceRGB（屏幕预览稿的老行为不变）', () => {
+    const pdf = buildCutPdf([page({ image: { jpeg: fakeJpeg, pxW: 10, pxH: 10 } })]);
+    const info = inspectCutPdf(pdf);
+    expect(info.imageColorSpaces).toEqual(['DeviceRGB']);
+    expect(info.hasDeviceRgb).toBe(true);
   });
 
   it('xref 偏移量能对上对象起始位置（PDF 阅读器不报错的前提）', () => {

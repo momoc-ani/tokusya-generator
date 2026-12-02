@@ -13,45 +13,19 @@ import {
 } from '@tokusya/shared';
 import { DATA_DIR, MEDIA_DIR, newId } from '../store';
 import { panelSizeFor } from '../photo/draft';
-import sharp from 'sharp';
 import { nestOnRoll } from '@tokusya/shared';
 import {
   buildCutPdfBuffer,
   inspectCutPdf,
-  planTiles,
-  sliceSvg,
   SPOT_COLOR_NAME,
   type CutPage,
+  type InkStats,
 } from '@tokusya/shared';
+import { PAGE_CONCURRENCY, PANEL_RASTER_DPI, rasterizeSvgTiled, resolveCmykProfile } from './raster';
 
-/**
- * 合成 PDF 里图案的栅格分辨率。整页一次性渲染在 150dpi 会让 librsvg 直接失败，
- * 所以按瓦片切片分别渲染再拼接（见 rasterizeSvgTiled）。
- */
-export const PANEL_RASTER_DPI = 150;
-/** 单片瓦片像素上限：librsvg 在这个量级稳定，并行 4 块约 10 秒/页 */
-const TILE_PX = 4000;
-/** 同时渲染的板件页数，控制内存峰值 */
-const PAGE_CONCURRENCY = 2;
+// 栅格化实现已挪到 media/raster，这里保留导出，外部引用不用改
+export { PANEL_RASTER_DPI, PAGE_CONCURRENCY } from './raster';
 
-/** SVG → 指定 dpi 的 JPEG：切瓦片并行渲染后拼接 */
-async function rasterizeSvgTiled(
-  svg: string,
-  widthMm: number,
-  heightMm: number,
-  dpi: number,
-): Promise<{ jpeg: Uint8Array; pxW: number; pxH: number }> {
-  const { tiles, pxW, pxH } = planTiles(widthMm, heightMm, dpi, TILE_PX);
-  const bits = await Promise.all(tiles.map((tile) => sharp(Buffer.from(sliceSvg(svg, tile))).png().toBuffer()));
-
-  const stitched = await sharp({ create: { width: pxW, height: pxH, channels: 3, background: '#ffffff' } })
-    .composite(bits.map((input, index) => ({ input, left: tiles[index].left, top: tiles[index].top })))
-    .flatten({ background: '#ffffff' })
-    .jpeg({ quality: 88 })
-    .toBuffer({ resolveWithObject: true });
-
-  return { jpeg: new Uint8Array(stitched.data), pxW: stitched.info.width, pxH: stitched.info.height };
-}
 import {
   findSeamCrossings,
   panelSeamEdges,
@@ -1233,6 +1207,12 @@ export interface CutPdfManifest {
   pages: Array<{ panelId: string; panelName: string; paperMm: [number, number]; px: [number, number] }>;
   /** 图案栅格化分辨率 */
   rasterDpi: number;
+  /** 图案在 PDF 里的色彩空间 */
+  imageColorSpace: 'DeviceCMYK';
+  /** 色彩管理路径：系统 ICC / 内置 profile / 朴素换算 */
+  iccProfile: 'system' | 'builtin' | 'naive';
+  /** 图案总墨量统计 */
+  ink: InkStats;
   spot: { name: string; colorspace: 'Separation'; tint: string };
   /** 服务端回读生成的文件自检：专色名、页数、页面尺寸 */
   verified: ReturnType<typeof inspectCutPdf>;
@@ -1275,7 +1255,7 @@ export async function exportCutPdf(
         heightMm: layout.paper.h,
         rects: [{ x: layout.cutRect.x, y: layout.cutRect.y, w: layout.cutRect.w, h: layout.cutRect.h }],
         polylines,
-        image: { jpeg: raster.jpeg, pxW: raster.pxW, pxH: raster.pxH },
+        image: { jpeg: raster.jpeg, pxW: raster.pxW, pxH: raster.pxH, colorSpace: raster.colorSpace },
       } satisfies CutPage,
       info: {
         panelId: panel.id,
@@ -1283,6 +1263,7 @@ export async function exportCutPdf(
         paperMm: [layout.paper.w, layout.paper.h] as [number, number],
         px: [raster.pxW, raster.pxH] as [number, number],
       },
+      ink: raster.ink,
     };
   };
 
@@ -1292,9 +1273,11 @@ export async function exportCutPdf(
     built.push(...batch);
     opts.onPage?.(built.length, panels.length);
   }
+  const pageInk: InkStats[] = [];
   for (const item of built) {
     pages.push(item.page);
     pageInfo.push(item.info);
+    pageInk.push(item.ink);
   }
   opts.onPage?.(pages.length, panels.length);
 
@@ -1309,6 +1292,30 @@ export async function exportCutPdf(
 
   const verified = inspectCutPdf(fs.readFileSync(file, 'latin1'));
   if (!verified.separation) throw new Error('刀线 PDF 自检失败：没有写进专色通道');
+  if (verified.hasDeviceRgb) throw new Error('合成 PDF 自检失败：图案还是 DeviceRGB，没有转成 CMYK');
+  if (!verified.imageColorSpaces.includes('DeviceCMYK')) {
+    throw new Error('合成 PDF 自检失败：没有找到 DeviceCMYK 图像');
+  }
+
+  // 各页墨量汇总：峰值取最大，平均按像素数加权
+  const totalPixels = pageInk.reduce((n, cur) => n + cur.pixels, 0);
+  const ink: InkStats = {
+    pixels: totalPixels,
+    maxPct: Math.max(...pageInk.map((i) => i.maxPct), 0),
+    avgPct:
+      totalPixels === 0
+        ? 0
+        : Math.round((pageInk.reduce((n, cur) => n + cur.avgPct * cur.pixels, 0) / totalPixels) * 10) / 10,
+    limitPct: pageInk[0]?.limitPct ?? 300,
+    overLimitPixels: pageInk.reduce((n, cur) => n + cur.overLimitPixels, 0),
+    overLimitRatio: 0,
+  };
+  ink.overLimitRatio = totalPixels ? ink.overLimitPixels / totalPixels : 0;
+  if (ink.maxPct > ink.limitPct) {
+    warnings.push(
+      `图案总墨量峰值 ${ink.maxPct}%（超过 ${ink.limitPct}% 的常见上限），超限像素占 ${(ink.overLimitRatio * 100).toFixed(3)}%，最终分色请交印厂 RIP 做 UCR。`,
+    );
+  }
 
   return {
     code,
@@ -1318,6 +1325,9 @@ export async function exportCutPdf(
     url: `/prints/${fileName}`,
     pages: pageInfo,
     rasterDpi: dpi,
+    imageColorSpace: 'DeviceCMYK',
+    iccProfile: resolveCmykProfile().kind,
+    ink,
     spot: { name: verified.spotName ?? SPOT_COLOR_NAME, colorspace: 'Separation', tint: '100%' },
     verified,
     warnings,

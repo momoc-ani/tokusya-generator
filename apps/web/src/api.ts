@@ -19,8 +19,28 @@ export type CutPdfManifest = {
   url: string;
   pages: Array<{ panelId: string; panelName: string; paperMm: [number, number]; px: [number, number] }>;
   rasterDpi: number;
+  /** 图案在 PDF 里的色彩空间 */
+  imageColorSpace: 'DeviceCMYK';
+  /** 色彩管理路径：系统 ICC / 内置 profile / 朴素换算 */
+  iccProfile: 'system' | 'builtin' | 'naive';
+  /** 图案总墨量统计 */
+  ink: {
+    pixels: number;
+    maxPct: number;
+    avgPct: number;
+    limitPct: number;
+    overLimitPixels: number;
+    overLimitRatio: number;
+  };
   spot: { name: string; colorspace: 'Separation'; tint: string };
-  verified: { separation: boolean; spotName: string | null; pages: number; mediaBoxMm: Array<[number, number]> };
+  verified: {
+    separation: boolean;
+    spotName: string | null;
+    pages: number;
+    mediaBoxMm: Array<[number, number]>;
+    imageColorSpaces: string[];
+    hasDeviceRgb: boolean;
+  };
   warnings: string[];
 };
 

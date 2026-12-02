@@ -122,7 +122,7 @@ const runners: Record<JobType, Runner> = {
     ctx.progress(98, '写入 PDF 并回读自检');
     return {
       url: manifest.url,
-      summary: `${manifest.pages.length} 页 · ${manifest.rasterDpi}dpi · 专色 ${manifest.spot.name}`,
+      summary: `${manifest.pages.length} 页 · ${manifest.rasterDpi}dpi · 专色 ${manifest.spot.name} · ${manifest.imageColorSpace} · 墨量峰值 ${manifest.ink.maxPct}%`,
       data: manifest,
     };
   },
