@@ -91,7 +91,12 @@ export function Stage({ design, vehicle, onStudio, onCameraChange, showAnchors, 
       })
       .catch((err: Error) => {
         if (cancelled) return;
-        setError(err.message || '车模加载失败');
+        // 车模文件可能没随仓库提供（如 g6-official 的厂商资产），给出可操作的提示
+        const missing =
+          vehicle.kind === 'model' && vehicle.modelUrl
+            ? `车模「${vehicle.name}」加载失败：若是 g6-official，请先执行 npm run fetch:vehicles 拉取演示车模，或改用 xpeng-g6 / toycar。`
+            : '';
+        setError(missing || err.message || '车模加载失败');
         setLoading(false);
       });
     return () => {

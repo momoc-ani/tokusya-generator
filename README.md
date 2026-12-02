@@ -18,6 +18,14 @@ npm run dev          # api :8787 + web :5173
 
 打开 http://127.0.0.1:5173
 
+想复现 `g6-official` 演示车（厂商版权资产，不随仓库分发）：
+
+```bash
+npm run fetch:vehicles   # 从官方公开地址取回 G6.glb 与轮毂
+```
+
+不执行也能用：默认车系可直接切到 `xpeng-g6`（参数化原创车身）或 `toycar`（CC0）。
+
 生产模式：
 
 ```bash
@@ -185,7 +193,7 @@ export interface MediaProvider {
 
 | id | 说明 | 授权 |
 | --- | --- | --- |
-| `g6-official` | 小鹏 G6 官方活动页 GLB（含独立 20 寸轮毂） | **厂商版权资产，仅本地演示，不可商用分发** |
+| `g6-official` | 小鹏 G6 官方活动页 GLB（含独立 20 寸轮毂） | **厂商版权资产，仅本地演示，不可商用分发；不随仓库提供，需自行执行 `npm run fetch:vehicles` 拉取** |
 | `xpeng-g6` | 按 G6 公开尺寸参数化生成的车身（4753×1920×1650，轴距 2890） | 原创几何，商用安全 |
 | `toycar` | Khronos glTF Sample Assets · ToyCar | CC0-1.0 |
 
@@ -241,6 +249,8 @@ POST   /api/ai/chat                     SSE：status / tool_call / tool_result /
 
 ## 7. 版权说明
 
-- `g6-official` 来自小鹏官方活动页，**仅用于本地视觉验证**，不得商用、不得随产品分发；对外发布请切换到 `xpeng-g6` 或自有授权模型。
+- `g6-official` 来自小鹏官方活动页，**仅用于本地视觉验证**，不得商用、不得随产品分发。因此这两个 GLB **不在本仓库里**；需要复现演示时执行 `npm run fetch:vehicles` 从官方公开地址取回（仅本机使用）。对外发布请切换到 `xpeng-g6`（原创参数化车身，商用安全）或自有授权模型。
+- `byd-atto3-eu-2025` 是按比亚迪 ATTO 3 欧洲版公开规格册（尺寸与侧视轮廓）**自行参数化生成**的车身，几何原创、不含厂商 3D 资产；规格数据来源记录在 `apps/web/public/vehicles/byd-atto3-eu-2025/vehicle.json`。
+- `toycar` 为 CC0，可自由使用。
 - `toycar` 为 CC0，可自由使用。
 - 内置图案（樱花 / 霓虹星屑 / 青海波…）由 `apps/api/src/media/builtin.ts` 代码生成，无第三方素材授权问题。

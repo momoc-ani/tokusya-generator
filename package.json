@@ -16,7 +16,8 @@
     "start": "npm run start -w @tokusya/api",
     "typecheck": "tsc -p packages/shared --noEmit && tsc -p apps/api --noEmit && tsc -p apps/web --noEmit",
     "test": "npm test -w @tokusya/shared && npm test -w @tokusya/web && npm test -w @tokusya/api",
-    "agent:md": "tsx scripts/write-agents-md.ts"
+    "agent:md": "tsx scripts/write-agents-md.ts",
+    "fetch:vehicles": "bash scripts/fetch-demo-vehicles.sh"
   },
   "engines": {
     "node": ">=20"
